@@ -55,6 +55,30 @@ final class AppModel {
     private(set) var accessibilityTrusted = SpaceSwitcher.isTrusted
     private(set) var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
     var statusMessage: String?
+    var openingDisplayID: String?
+    var panelWidthLimit: CGFloat = 900
+    var panelHeightLimit: CGFloat = 700
+    var panelDisplays: [DisplaySpaces] {
+        snapshot.panelDisplays(onlyCurrent: settings.currentDisplayOnly, openingID: openingDisplayID)
+    }
+    var currentDisplayOnly: Bool {
+        get { settings.currentDisplayOnly }
+        set { settings.currentDisplayOnly = newValue; Persistence.save(settings) }
+    }
+    var settingsPage: SettingsPage = .appearance
+    @ObservationIgnored private var preferencesWindow: NSWindow?
+
+    func openPreferences(_ page: SettingsPage = .appearance) {
+        pendingJump?.cancel()
+        closeQuickPanel()
+        settingsPage = page
+        panelDidAppear()
+        let window = preferencesWindow ?? makePreferencesWindow(model: self)
+        preferencesWindow = window
+        NSApp.activate()
+        window.makeKeyAndOrderFront(nil)
+    }
+
 
     @ObservationIgnored private var banners: [String: HUDController] = [:]
     @ObservationIgnored private let labels = DesktopLabelManager()
@@ -78,7 +102,7 @@ final class AppModel {
     //     accessibility display settings changed
     //   • starts a loop that calls refresh() every 1.5 seconds, because
     //     dragging desktops around in Mission Control sends no notification
-    //   • asks permission to show notifications
+
     func start() {
         guard pollTask == nil else { return }
         refresh(force: true)
@@ -115,16 +139,19 @@ final class AppModel {
             }
         }
 
-        if Self.isBundled {
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        }
+    }
+
+    func authorizeNotifications() async {
+        guard Self.isBundled else { return }
+        do {
+            _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        } catch { statusMessage = error.localizedDescription }
     }
 
     // Called by MenuPanelView whenever the panel opens: re-reads settings that
     // can change outside the app (Dock setting, permissions, login item).
     func panelDidAppear() {
         autoRearrangeEnabled = DockPreferences.autoRearrangeEnabled
-        accessibilityTrusted = SpaceSwitcher.isTrusted
         launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
         refresh(force: true)
     }
@@ -146,7 +173,10 @@ final class AppModel {
     // `force: true` does all of this even when nothing seems to have changed.
     func refresh(force: Bool = false) {
         let trusted = SpaceSwitcher.isTrusted
-        if trusted != accessibilityTrusted { accessibilityTrusted = trusted }
+        if trusted != accessibilityTrusted {
+            accessibilityTrusted = trusted
+            updateOpenShortcut()
+        }
 
         let new = SpaceReader.snapshot()
         guard force || new != snapshot else { return }
@@ -421,6 +451,7 @@ final class AppModel {
 
     /// The desktop whose name is being edited in its tile (nil = none).
     var renamingKey: String?
+    private(set) var editingInSwitcher = false
 
     @ObservationIgnored private var pendingJump: Task<Void, Never>?
 
@@ -453,10 +484,11 @@ final class AppModel {
         }
     }
 
-    func startRenaming(_ space: SpaceInfo) {
+    func startRenaming(_ space: SpaceInfo, compact: Bool) {
         guard space.kind == .desktop else { return }
         pendingJump?.cancel()
         pendingJump = nil
+        editingInSwitcher = compact
         renamingKey = space.key
     }
 
@@ -580,6 +612,7 @@ final class AppModel {
             statusMessage = localized("You have \(Self.maxDesktopsPerDisplay) desktops, the most macOS allows. Remove one to add another.", "已达到 \(Self.maxDesktopsPerDisplay) 个桌面的上限，请先移除一个。")
             return
         }
+        guard SpaceSwitcher.isTrusted else { openPreferences(.permissions); return }
         MissionControl.noteAddStarted()
         let displayID = snapshot.activeSpace?.displayID ?? snapshot.displays.first?.id
         let displayIndex = snapshot.displays.firstIndex { $0.id == displayID } ?? 0
@@ -613,6 +646,7 @@ final class AppModel {
         guard canRemove(space),
               let displayIndex = snapshot.displays.firstIndex(where: { $0.id == space.displayID })
         else { return }
+        guard SpaceSwitcher.isTrusted else { openPreferences(.permissions); return }
         let name = displayName(for: space)
         isChangingDesktops = true
         Task { [weak self] in
@@ -735,7 +769,7 @@ final class AppModel {
     /// there, press its thumbnail in Mission Control. Works however many
     /// desktops you have.
     private func switchToFullScreen(_ space: SpaceInfo) {
-        if !SpaceSwitcher.isTrusted { SpaceSwitcher.requestTrust() }
+        guard SpaceSwitcher.isTrusted else { openPreferences(.permissions); return }
         let name = displayName(for: space)
         let label = space.defaultName
         lastSwitchReport = "\(label): started"
@@ -779,7 +813,7 @@ final class AppModel {
     func switchTo(_ space: SpaceInfo) {
         if space.kind == .fullScreen { switchToFullScreen(space); return }
         guard let number = space.desktopNumber else { return }
-        if !SpaceSwitcher.isTrusted { SpaceSwitcher.requestTrust() }
+        guard SpaceSwitcher.isTrusted else { openPreferences(.permissions); return }
         Task { [weak self] in
             // Give the menu bar panel a moment to close first.
             try? await Task.sleep(for: .milliseconds(200))
@@ -964,14 +998,14 @@ final class AppModel {
         get { settings.openWithModifierTap }
         set {
             updateSettings { $0.openWithModifierTap = newValue }
-            if newValue && !SpaceSwitcher.isTrusted { SpaceSwitcher.requestTrust() }
+            if newValue && !SpaceSwitcher.isTrusted { openPreferences(.permissions) }
             updateOpenShortcut()
         }
     }
 
     private func updateOpenShortcut() {
         if settings.openWithModifierTap {
-            doubleTap.start()        // double-tap Control (main, one-handed)
+            if accessibilityTrusted { doubleTap.start() } else { doubleTap.stop() }
             openHotKey.register()    // ⌃⌥S (for keyboards without fn)
         } else {
             doubleTap.stop()

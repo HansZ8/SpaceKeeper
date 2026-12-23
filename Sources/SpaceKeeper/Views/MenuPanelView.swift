@@ -12,11 +12,7 @@
 //     @Environment(AppModel.self) private var model
 // and only ever reads `model` properties or calls `model` functions.
 //
-// Layout, top to bottom (each is its own small view below):
-//   CurrentSpaceHeader → PinAlertsView → AutoRearrangeBanner →
-//   ShortcutsBanner → DesktopGridView (one DesktopTile per Space) →
-//   SettingsSection → status message → DiagnosticsView → FooterView
-//
+// The compact switcher shares its desktop tiles with the management tab.
 // SwiftUI words you'll see:
 //   some View            "returns some kind of on-screen element"
 //   VStack / HStack      stack items vertically / horizontally
@@ -64,20 +60,6 @@ nonisolated extension EnvironmentValues {
     }
 }
 
-/// Lets a part of the panel ask to be scrolled into view (e.g. Settings
-/// when you open it). FittedScroll provides one and does the scrolling;
-/// views read it with `@Environment(PanelScroller.self)`.
-@Observable
-final class PanelScroller {
-    /// The id to scroll to, plus a counter so asking twice still scrolls.
-    private(set) var request: (id: String, count: Int)?
-
-    func scroll(to id: String) {
-        request = (id, (request?.count ?? 0) + 1)
-    }
-}
-
-/// The panel's text styles, with base point sizes at "Standard".
 enum SKTextStyle {
     case caption, callout, body, headline, title3, title, icon, mono
 
@@ -146,31 +128,18 @@ extension Color {
 /// A scroll area that is exactly as tall as its content, up to `maxHeight`.
 /// (A plain ScrollView in a menu bar panel collapses to zero height.)
 /// When the content is taller than that, the scroll bar stays visible so
-/// it's obvious there's more below. Views inside can scroll themselves into
-/// view through `PanelScroller`.
+/// it's obvious there's more below.
 private struct FittedScroll<Content: View>: View {
     let maxHeight: CGFloat
     @ViewBuilder let content: Content
     @State private var contentHeight: CGFloat = 0
 
-    @State private var scroller = PanelScroller()
-
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                content
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-                    .environment(scroller)
-            }
-            .frame(height: min(max(contentHeight, 1), maxHeight))
-            .scrollIndicators(contentHeight > maxHeight ? .visible : .automatic)
-            .onChange(of: scroller.request?.count) {
-                guard let id = scroller.request?.id else { return }
-                withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .snappy) {
-                    proxy.scrollTo(id, anchor: .top)
-                }
-            }
+        ScrollView {
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
         }
+        .frame(height: min(max(contentHeight, 1), maxHeight))
+        .scrollIndicators(contentHeight > maxHeight ? .visible : .hidden)
     }
 }
 
@@ -184,123 +153,44 @@ private var screenHeight: CGFloat {
 enum PanelMetrics {
     static func windowHeight(forScreenHeight height: CGFloat) -> CGFloat { min(height - 12, 1100) }
     static var windowHeight: CGFloat { windowHeight(forScreenHeight: screenHeight) }
-    static var maxContentHeight: CGFloat { windowHeight - 16 }
 }
 
 
-// The whole panel. Shows banners only when they're relevant (`if …`),
-// and announces new status messages to VoiceOver (`.onChange`).
 struct MenuPanelView: View {
     @Environment(AppModel.self) private var model
 
-    private var scale: CGFloat { model.panelTextSize.scale }
-
-    /// ⌘+ / ⌘− / ⌘0 change the panel's text size, like zooming in a browser.
-    private var textSizeShortcuts: some View {
-        ZStack {
-            Button(localized("Larger text", "放大文字")) { model.panelTextSize = model.panelTextSize.bigger }
-                .keyboardShortcut("+", modifiers: .command)
-            Button(localized("Larger text", "放大文字")) { model.panelTextSize = model.panelTextSize.bigger }
-                .keyboardShortcut("=", modifiers: .command)
-            Button(localized("Smaller text", "缩小文字")) { model.panelTextSize = model.panelTextSize.smaller }
-                .keyboardShortcut("-", modifiers: .command)
-            Button(localized("Standard text size", "标准文字大小")) { model.panelTextSize = .standard }
-                .keyboardShortcut("0", modifiers: .command)
-        }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
-    }
-
     var body: some View {
-        // At larger text sizes the panel can be taller than the screen; then
-        // it scrolls, so Settings, Diagnostics and Quit are always reachable.
-        FittedScroll(maxHeight: PanelMetrics.maxContentHeight) {
-            panelContent
+        let scale = model.panelTextSize.scale
+        let displays = model.panelDisplays
+        let count = displays.map { $0.spaces.count }.max() ?? 1
+        let columns = min(6, max(1, count), max(1, Int((model.panelWidthLimit - 64) / (136 * scale))))
+        HStack(spacing: 8) {
+            FittedScroll(maxHeight: model.panelHeightLimit - 20) {
+                DesktopGridView(displays: displays, columns: columns, compact: true)
+                    .padding(2)
+            }
+            .frame(width: CGFloat(columns) * 136 * scale)
+            Button { model.openPreferences() } label: {
+                Image(systemName: model.pinAlerts.isEmpty ? "gearshape" : "gearshape.badge")
+                    .frame(width: 24, height: 26)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .keyboardShortcut(",", modifiers: .command)
+            .help(localized("Settings…", "设置…"))
+            .accessibilityLabel(localized("Settings", "设置"))
         }
-        // As wide as the desktop grid (2 rows of 8, or 4 columns at large sizes).
-        .frame(width: GridMetrics.panelWidth(scale, columns: GridMetrics.columns(scale)))
-        // Everything inside reads this to size its text and icons.
+        .padding(10)
         .environment(\.panelScale, scale)
-        // Base font for buttons, switches and text fields.
-        .font(.system(size: SKTextStyle.body.baseSize * scale))
-        .skControlSize()
-        .background { textSizeShortcuts }
-        .onAppear { model.panelDidAppear() }
-        .onChange(of: model.panelTextSize) { _, size in
-            A11y.announce(localized("Text size: \(size.title)", "文字大小：\(size.title)"))
-        }
         .onChange(of: model.statusMessage) { _, message in
             if let message { A11y.announce(message) }
         }
-    }
-
-    private var panelContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CurrentSpaceHeader()
-
-            if !model.pinAlerts.isEmpty {
-                PinAlertsView()
-            }
-
-            if model.autoRearrangeEnabled {
-                AutoRearrangeBanner()
-            }
-
-            if !model.desktopsWithoutShortcuts.isEmpty {
-                ShortcutsBanner()
-            }
-
-            DesktopGridView()
-
-            Divider()
-            SettingsSection()
-
-            if let message = model.statusMessage {
-                Text(message)
-                    .skFont(.caption)
-                    .foregroundStyle(Color.skSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(localized("Status: \(message)", "状态：\(message)"))
-            }
-
-            DiagnosticsView()
-
-            Divider()
-            FooterView()
-        }
-        .padding(GridMetrics.padding(scale))
     }
 }
 
 // MARK: - Shared pieces
 
 // --- SHARED BUILDING BLOCKS -------------------------------------------------
-// IconButton: a small image-only button. Every one gets a spoken label for
-// VoiceOver and a 24 × 24 point click area, so it's easy to hit.
-/// Icon-only button with a spoken label and a comfortable (≥ 24 pt) target.
-private struct IconButton: View {
-    @Environment(\.panelScale) private var scale
-    let systemImage: String
-    let label: String
-    var help: String?
-    var tint: Color?
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .skFont(.icon, weight: .medium)
-                .foregroundStyle(tint ?? .primary)
-                .frame(minWidth: 28 * scale, minHeight: 28 * scale)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .help(help ?? label)
-        .accessibilityLabel(label)
-    }
-}
-
 // A section title that VoiceOver also treats as a heading (users can jump
 // between headings).
 private struct SectionHeading: View {
@@ -333,48 +223,6 @@ private struct NoticeBox<Content: View>: View {
     }
 }
 
-// MARK: - Header
-
-// --- HEADER --------------------------------------------------------------
-// "Current Space" and its name, plus a button to open Mission Control.
-private struct CurrentSpaceHeader: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(localized("Current Space", "当前空间"))
-                    .skFont(.caption)
-                    .foregroundStyle(Color.skSecondary)
-                if model.snapshot.visibleSpaces.isEmpty {
-                    Text(localized("Unknown", "未知"))
-                }
-                ForEach(model.snapshot.visibleSpaces) { space in
-                    Text(model.displayName(for: space))
-                        .skFont(.title)
-                        .lineLimit(1)
-                    Text("\(space.defaultName) · \(space.displayName)")
-                        .skFont(.caption)
-                        .foregroundStyle(Color.skSecondary)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-
-            Spacer()
-            IconButton(systemImage: "rectangle.3.group", label: localized("Open Mission Control", "打开调度中心")) {
-                SystemUI.openMissionControl()
-            }
-            .skFont(.title3)
-        }
-    }
-}
-
-// MARK: - Alerts & banners
-
-// --- WARNINGS AND BANNERS --------------------------------------------------
-// The orange box listing pinned desktops that are out of order
-// (AppModel.pinAlerts). Buttons call AppModel.acceptCurrentOrder()/unpin().
 private struct PinAlertsView: View {
     @Environment(AppModel.self) private var model
 
@@ -455,7 +303,7 @@ private struct AutoRearrangeBanner: View {
 
 // Shown when some "Switch to Desktop" shortcuts are off; one click turns
 // them on (AppModel.turnOnDesktopShortcuts).
-private struct ShortcutsBanner: View {
+struct ShortcutsBanner: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -483,66 +331,31 @@ private struct ShortcutsBanner: View {
 
 // MARK: - Spaces list
 
-// --- THE DESKTOP GRID ------------------------------------------------------
-// Desktops appear as tiles, like Mission Control's strip: 2 rows of 8 for
-// up to 16 desktops (macOS's maximum per display). At the larger text
-// sizes, 8 tiles would be wider than the screen, so the grid switches to
-// 4 columns. Either way every desktop is visible at once, so no scrolling.
-//
-//   Mouse:     click = jump · double-click = rename · drag = reorder ·
-//              right-click = Pin, Rename, Move, Remove
-//   Keyboard:  arrows move between tiles · Return/Space = jump ·
-//              1–9, 0 = jump to that desktop number · ⌘R = rename ·
-//              ⌥⌘ + arrows = reorder · ⌘⌫ = remove
-//   VoiceOver: each tile is one button ("Mail, Desktop 2, pinned");
-//              Rename/Pin/Move/Remove are in its Actions menu.
-
-/// Tile sizes and how many columns fit. Everything scales with Text size.
-enum GridMetrics {
-    static func tileWidth(_ scale: CGFloat) -> CGFloat { 100 * scale }
-    static func tileHeight(_ scale: CGFloat) -> CGFloat { 86 * scale }
-    static func gap(_ scale: CGFloat) -> CGFloat { 8 * scale }
-    static func padding(_ scale: CGFloat) -> CGFloat { 14 * scale }
-
-    /// 8 columns (two rows of 8) if that fits on screen, otherwise 4.
-    static func columns(_ scale: CGFloat) -> Int {
-        panelWidth(scale, columns: 8) <= screenWidth * 0.94 ? 8 : 4
-    }
-
-    static func panelWidth(_ scale: CGFloat, columns: Int) -> CGFloat {
-        CGFloat(columns) * tileWidth(scale) + CGFloat(columns - 1) * gap(scale) + 2 * padding(scale)
-    }
-}
-
-/// Usable screen width, used to decide between 8 and 4 columns.
-private var screenWidth: CGFloat {
-    (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame.width ?? 1440
-}
-
 private struct DesktopGridView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.panelScale) private var scale
     @FocusState private var focusedKey: String?
-
-    private var columns: Int { GridMetrics.columns(scale) }
+    let displays: [DisplaySpaces]
+    let columns: Int
+    let compact: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8 * scale) {
-            header
+            if !compact { header }
 
-            ForEach(model.snapshot.displays) { display in
+            ForEach(displays) { display in
                 let spaces = model.orderedSpaces(for: display)
                 VStack(alignment: .leading, spacing: 6 * scale) {
-                    if model.snapshot.displays.count > 1 || model.hasCustomOrder(display) {
+                    if displays.count > 1 || (!compact && model.hasCustomOrder(display)) {
                         HStack {
-                            if model.snapshot.displays.count > 1 {
-                                Label(display.name, systemImage: "display")
+                            if displays.count > 1 {
+                                Label(display.name, systemImage: "display").lineLimit(1)
                                     .skFont(.caption, weight: .semibold)
                                     .foregroundStyle(Color.skSecondary)
                                     .accessibilityAddTraits(.isHeader)
                             }
                             Spacer()
-                            if model.hasCustomOrder(display) {
+                            if !compact && model.hasCustomOrder(display) {
                                 Button(localized("Reset to Mission Control Order", "恢复调度中心顺序")) { model.resetOrder(for: display) }
                                     .buttonStyle(.link)
                                     .skFont(.caption)
@@ -552,13 +365,14 @@ private struct DesktopGridView: View {
                     }
 
                     LazyVGrid(
-                        columns: Array(repeating: GridItem(.fixed(GridMetrics.tileWidth(scale)), spacing: GridMetrics.gap(scale)),
+                        columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6 * scale),
                                        count: columns),
                         alignment: .leading,
-                        spacing: GridMetrics.gap(scale)
+                        spacing: (6 * scale)
                     ) {
                         ForEach(spaces) { space in
                             DesktopTile(
+                                compact: compact,
                                 space: space,
                                 isCurrent: space.managedID == display.currentSpaceID,
                                 columns: columns,
@@ -569,10 +383,10 @@ private struct DesktopGridView: View {
                     }
                 }
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel(model.snapshot.displays.count > 1 ? localized("Desktops on \(display.name)", "\(display.name) 上的桌面") : localized("Desktops", "桌面"))
+                .accessibilityLabel(displays.count > 1 ? localized("Desktops on \(display.name)", "\(display.name) 上的桌面") : localized("Desktops", "桌面"))
             }
 
-            if model.snapshot.displays.isEmpty {
+            if displays.isEmpty {
                 Text(localized("SpaceKeeper couldn't read your Spaces.", "SpaceKeeper 无法读取空间。"))
                     .skFont(.callout)
                     .foregroundStyle(Color.skSecondary)
@@ -583,15 +397,17 @@ private struct DesktopGridView: View {
             guard model.renamingKey == nil, press.modifiers.isEmpty,
                   let digit = Int(press.characters) else { return .ignored }
             let number = digit == 0 ? 10 : digit
-            guard let space = model.snapshot.allSpaces.first(where: { $0.desktopNumber == number }) else { return .ignored }
+            guard let space = displays.flatMap(\.spaces).first(where: { $0.desktopNumber == number }) else { return .ignored }
             model.jump(to: space)
             return .handled
         }
         // Each time the panel opens, put keyboard focus on the current desktop.
         .onChange(of: model.panelOpenCount, initial: true) {
+            guard compact else { return }
             Task {
                 try? await Task.sleep(for: .milliseconds(50)) // let the panel appear first
-                focusedKey = model.currentSpace?.key ?? model.snapshot.allSpaces.first?.key
+                guard model.renamingKey == nil else { return }
+                focusedKey = (displays.first { $0.id == model.openingDisplayID } ?? displays.first)?.currentSpace?.key
             }
         }
     }
@@ -656,6 +472,7 @@ private struct DesktopTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
 
+    let compact: Bool
     let space: SpaceInfo
     let isCurrent: Bool
     let columns: Int
@@ -671,10 +488,10 @@ private struct DesktopTile: View {
     private var isDesktop: Bool { space.kind == .desktop }
     private var isPinned: Bool { model.isPinned(space) }
     private var isOutOfOrder: Bool { model.alert(for: space) != nil }
-    private var isRenaming: Bool { model.renamingKey == space.key }
-    private var isConfirmingRemove: Bool { model.pendingRemovalKey == space.key }
+    private var isRenaming: Bool { model.editingInSwitcher == compact && model.renamingKey == space.key }
+    private var isConfirmingRemove: Bool { !compact && model.pendingRemovalKey == space.key }
     private var isFocused: Bool { focusedKey.wrappedValue == space.key }
-    private var corner: CGFloat { 10 * scale }
+    private var corner: CGFloat { (compact ? 16 : 12) * scale }
 
     // Colour (optional; DesktopColor in Models.swift). A coloured tile is filled
     // with its colour and uses black or white text chosen for at least 7:1
@@ -687,8 +504,9 @@ private struct DesktopTile: View {
 
     var body: some View {
         content
-            .padding(8 * scale)
-            .frame(width: GridMetrics.tileWidth(scale), height: GridMetrics.tileHeight(scale), alignment: .topLeading)
+            .padding(.horizontal, 8 * scale)
+            .frame(maxWidth: .infinity)
+            .frame(height: (compact ? 40 : 88) * scale)
             .background(RoundedRectangle(cornerRadius: corner).fill(fill))
             .overlay(RoundedRectangle(cornerRadius: corner).strokeBorder(borderColor, lineWidth: borderWidth))
             .overlay(alignment: .leading) {
@@ -696,7 +514,7 @@ private struct DesktopTile: View {
                 if isDropTarget {
                     Capsule().fill(Color.accentColor)
                         .frame(width: 4 * scale)
-                        .offset(x: -GridMetrics.gap(scale) / 2 - 2 * scale)
+                        .offset(x: -(6 * scale) / 2 - 2 * scale)
                         .accessibilityHidden(true)
                 }
             }
@@ -708,49 +526,64 @@ private struct DesktopTile: View {
             .focused(focusedKey, equals: space.key)
             .focusEffectDisabled() // we draw a thicker, clearer focus ring ourselves
             .onKeyPress(phases: .down) { handleKey($0) }
-            .contextMenu { menuItems }
+            .contextMenu {
+                if compact {
+                    if isDesktop {
+                        Button(localized("Rename…", "重命名…")) { model.startRenaming(space, compact: compact) }
+                    }
+                } else { menuItems }
+            }
             .draggableIf(isDesktop && !isRenaming, key: space.key, preview: name)
             .dropDestination(for: String.self) { keys, _ in
                 guard let key = keys.first, isDesktop else { return false }
                 withAnimation(reduceMotion ? nil : .snappy) { model.move(key: key, to: space) }
                 return true
             } isTargeted: { isDropTarget = $0 && isDesktop }
-            .help(isDesktop
+            .help(compact && isDesktop ? localized("Double-click to rename", "双击重命名") : isDesktop
                   ? localized("\(name) — click to jump, double-click to rename, drag to reorder, right-click to choose a colour", "\(name) — 单击切换，双击重命名，拖动排序，右键选择颜色")
                   : localized("\(name) — a full-screen app. Click to go to it.", "\(name) — 单击切换到此全屏应用。"))
             // VoiceOver: one button per tile, with the other actions in its Actions menu.
             .accessibilityElement(children: (isRenaming || isConfirmingRemove) ? .contain : .ignore)
             .accessibilityLabel(summary)
             .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-            .accessibilityHint(isDesktop ? localized("Jumps to this desktop. More actions are in the Actions menu.", "切换到此桌面。在操作菜单中查看更多操作。") : localized("Goes to this full-screen app.", "切换到此全屏应用。"))
+            .accessibilityHint(compact && isDesktop ? localized("Double-click to rename", "双击重命名") : isDesktop ? localized("Jumps to this desktop. More actions are in the Actions menu.", "切换到此桌面。在操作菜单中查看更多操作。") : localized("Goes to this full-screen app.", "切换到此全屏应用。"))
             .accessibilityAction { model.jump(to: space) }
-            .accessibilityActions { accessibilityActionItems }
+            .accessibilityActions {
+                if !compact { accessibilityActionItems }
+                else if isDesktop { Button(localized("Rename", "重命名")) { model.startRenaming(space, compact: compact) } }
+            }
     }
 
     // MARK: Content
 
     @ViewBuilder
     private var content: some View {
-        VStack(alignment: .leading, spacing: 4 * scale) {
-            HStack(spacing: 4 * scale) {
-                badge
-                // The colour's own symbol, so it never relies on colour alone.
-                if let tileColor {
-                    Image(systemName: tileColor.symbol)
-                        .foregroundStyle(foreground)
-                        .accessibilityHidden(true)
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 6 * scale))
+                             : AnyLayout(VStackLayout(alignment: .leading, spacing: 4 * scale))
+        layout {
+            if compact {
+                if !isRenaming { badge }
+            } else {
+                HStack(spacing: 4 * scale) {
+                    badge
+                    // The colour's own symbol, so it never relies on colour alone.
+                    if let tileColor {
+                        Image(systemName: tileColor.symbol)
+                            .foregroundStyle(foreground)
+                            .accessibilityHidden(true)
+                    }
+                    Spacer(minLength: 0)
+                    if isOutOfOrder {
+                        Image(systemName: "pin.slash.fill").foregroundStyle(tileColor == nil ? Color.orange : foreground)
+                    } else if isPinned {
+                        Image(systemName: "pin.fill").foregroundStyle(tileColor == nil ? Color.accentColor : foreground)
+                    }
+                    if !isDesktop {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right").foregroundStyle(Color.skSecondary)
+                    }
                 }
-                Spacer(minLength: 0)
-                if isOutOfOrder {
-                    Image(systemName: "pin.slash.fill").foregroundStyle(tileColor == nil ? Color.orange : foreground)
-                } else if isPinned {
-                    Image(systemName: "pin.fill").foregroundStyle(tileColor == nil ? Color.accentColor : foreground)
-                }
-                if !isDesktop {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").foregroundStyle(Color.skSecondary)
-                }
+                .skFont(.callout, weight: .semibold)
             }
-            .skFont(.callout, weight: .semibold)
 
             if isRenaming {
                 TextField(localized("Name", "名称"), text: $draftName)
@@ -779,7 +612,7 @@ private struct DesktopTile: View {
                 Text(name)
                     .skFont(.callout, weight: isCurrent ? .semibold : .regular)
                     .foregroundStyle(isDesktop ? foreground : Color.skSecondary)
-                    .lineLimit(2)
+                    .lineLimit(compact ? 1 : 2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -821,7 +654,7 @@ private struct DesktopTile: View {
     /// Focus: a thick black/white ring. Current desktop: an accent-coloured ring.
     /// They differ in thickness and colour, so they're easy to tell apart.
     private var borderColor: Color {
-        if isFocused { return Color.primary }
+        if isFocused { return compact ? Color.accentColor : Color.primary }
         if isCurrent { return Color.accentColor }
         // Coloured tiles get a visible edge with Increase Contrast, so their
         // shape stands out against the panel too.
@@ -830,6 +663,7 @@ private struct DesktopTile: View {
     }
 
     private var borderWidth: CGFloat {
+        if compact { return isFocused ? 2 : (isCurrent ? 1.5 : 0.5) }
         if isFocused { return max(3, 3 * scale) }
         if isCurrent { return max(2, 2 * scale) }
         return 1
@@ -880,7 +714,7 @@ private struct DesktopTile: View {
         guard !isRenaming, !isConfirmingRemove else { return }
         focusedKey.wrappedValue = space.key
         if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
-            model.startRenaming(space) // second click of a double-click
+            model.startRenaming(space, compact: compact) // second click of a double-click
         } else {
             model.jump(to: space, waitForDoubleClick: isDesktop)
         }
@@ -901,10 +735,10 @@ private struct DesktopTile: View {
         case .downArrow:
             reorder ? move(by: columns) : moveFocus(columns)
         case .delete where press.modifiers.contains(.command):
-            if model.canRemove(space) { model.requestRemoval(of: space) }
+            if !compact && model.canRemove(space) { model.requestRemoval(of: space) }
         default:
             if press.modifiers.contains(.command), press.characters.lowercased() == "r" {
-                model.startRenaming(space)
+                model.startRenaming(space, compact: compact)
             } else {
                 return .ignored
             }
@@ -930,7 +764,7 @@ private struct DesktopTile: View {
     private var menuItems: some View {
         Button(localized("Jump to \(name)", "切换到\(name)")) { model.jump(to: space) }
             .disabled(isCurrent || !model.canSwitch(to: space))
-        Button(localized("Rename…", "重命名…")) { model.startRenaming(space) }
+        Button(localized("Rename…", "重命名…")) { model.startRenaming(space, compact: compact) }
             .disabled(!isDesktop)
         Button(isPinned ? localized("Unpin", "取消固定") : localized("Pin", "固定")) { model.togglePin(space) }
             .disabled(!isDesktop)
@@ -959,7 +793,7 @@ private struct DesktopTile: View {
     @ViewBuilder
     private var accessibilityActionItems: some View {
         if isDesktop {
-            Button(localized("Rename", "重命名")) { model.startRenaming(space) }
+            Button(localized("Rename", "重命名")) { model.startRenaming(space, compact: compact) }
             Button(isPinned ? localized("Unpin", "取消固定") : localized("Pin", "固定")) { model.togglePin(space) }
             // Steps through the colours, announcing each one ("Navy", "no colour"…).
             Button(localized("Change colour", "更改颜色")) { model.cycleColor(for: space) }
@@ -982,163 +816,137 @@ private struct DesktopTile: View {
 }
 
 // --- SETTINGS -------------------------------------------------------------
-// Collapsed by default: clicking the "Settings" heading shows or hides the
-// options (isExpanded). Each SettingRow shows a label on the left and a control on the right.
+// The settings window groups related options in a native form.
 // `$model.something` binds the control to an AppModel setting, so changing
 // the control saves the setting immediately (see "Settings" in AppModel).
-private struct SettingsSection: View {
+struct AppearanceSettings: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.panelScale) private var scale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    // Collapsed by default, so the panel opens showing just your desktops.
-    // Click "Settings" to show the options; click it again to hide them.
-    @State private var isExpanded = false
-    @Environment(PanelScroller.self) private var scroller: PanelScroller?
-
     var body: some View {
         @Bindable var model = model
-        VStack(alignment: .leading, spacing: 8) {
-            // The "Settings" heading is a button that shows/hides everything below it.
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy) { isExpanded.toggle() }
-                // Bring the settings into view (they may be below the bottom of the screen).
-                if isExpanded {
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(reduceMotion ? 50 : 250))
-                        scroller?.scroll(to: "settings")
+        Form {
+            Section(localized("Quick switcher", "快捷切换栏")) {
+                Picker(localized("Displays", "显示范围"), selection: $model.currentDisplayOnly) {
+                    Text(localized("Current display", "当前显示器")).tag(true)
+                    Text(localized("All displays", "所有显示器")).tag(false)
+                }.pickerStyle(.segmented)
+                SettingRow(localized("Text size", "文字大小")) {
+                    Picker(localized("Panel text size", "面板文字大小"), selection: $model.panelTextSize) {
+                        ForEach(PanelTextSize.allCases) { Text($0.title).tag($0) }
                     }
+                    .fixedSize()
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(localized("Settings", "设置"))
-                        .skFont(.headline)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .skFont(.caption, weight: .semibold)
-                        .foregroundStyle(Color.skSecondary)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                }
-                .frame(maxWidth: .infinity, minHeight: 24)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .padding(.trailing, 4)
-            .help(isExpanded ? localized("Hide settings", "隐藏设置") : localized("Show settings", "显示设置"))
-            .accessibilityLabel(localized("Settings", "设置"))
-            .accessibilityValue(isExpanded ? "expanded" : "collapsed")
-            .accessibilityHint(isExpanded ? localized("Hides the settings", "隐藏设置") : localized("Shows the settings", "显示设置"))
-            .accessibilityAddTraits(.isHeader)
+            Section(localized("Desktops", "桌面")) {
+                SettingRow(localized("Keep Spaces in a fixed order", "保持空间顺序固定")) {
+                    Toggle(localized("Keep Spaces in a fixed order", "保持空间顺序固定"), isOn: $model.keepSpacesInOrder)
+                }
+                SettingRow(localized("Show name in menu bar", "在菜单栏显示名称")) {
+                    Toggle(localized("Show name in menu bar", "在菜单栏显示名称"), isOn: $model.showNameInMenuBar)
+                }
+                SettingRow(localized("Label each desktop", "显示桌面标签")) {
+                    Toggle(localized("Label each desktop", "显示桌面标签"), isOn: $model.showDesktopLabels)
+                }
 
-            if isExpanded {
-                // (The whole panel scrolls if this doesn't fit on screen.)
-                Group {
-                    // Two columns of settings when the panel is wide, one otherwise.
-                    LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 32 * scale, alignment: .leading),
-                                       count: GridMetrics.columns(scale) == 8 ? 2 : 1),
-                        alignment: .leading,
-                        spacing: 8 * scale
-                    ) {
-
-                        SettingRow(localized("Text size", "文字大小")) {
-                            Picker(localized("Panel text size", "面板文字大小"), selection: $model.panelTextSize) {
-                                ForEach(PanelTextSize.allCases) { Text($0.title).tag($0) }
-                            }
-                            .fixedSize()
+                if model.showDesktopLabels {
+                    SettingRow(localized("Corner", "标签位置")) {
+                        Picker(localized("Label corner", "标签位置"), selection: $model.labelCorner) {
+                            ForEach(LabelCorner.allCases) { Text($0.title).tag($0) }
                         }
-                        SettingRow(localized("Keep Spaces in a fixed order", "保持空间顺序固定")) {
-                            Toggle(localized("Keep Spaces in a fixed order", "保持空间顺序固定"), isOn: $model.keepSpacesInOrder)
-                        }
-                        SettingRow(localized("Show name when switching", "切换桌面时显示名称")) {
-                            Toggle(localized("Show name when switching", "切换桌面时显示名称"), isOn: $model.showHUD)
-                        }
-                        SettingRow(localized("Show name in menu bar", "在菜单栏显示名称")) {
-                            Toggle(localized("Show name in menu bar", "在菜单栏显示名称"), isOn: $model.showNameInMenuBar)
-                        }
-                        SettingRow(localized("Label each desktop", "显示桌面标签")) {
-                            Toggle(localized("Label each desktop", "显示桌面标签"), isOn: $model.showDesktopLabels)
-                        }
-
-                        if model.showDesktopLabels {
-                            SettingRow(localized("Corner", "标签位置")) {
-                                Picker(localized("Label corner", "标签位置"), selection: $model.labelCorner) {
-                                    ForEach(LabelCorner.allCases) { Text($0.title).tag($0) }
-                                }
-                                .fixedSize()
-                            }
-                            SettingRow(localized("Layer", "标签层级")) {
-                                Picker(localized("Label layer", "标签层级"), selection: $model.labelLayer) {
-                                    ForEach(LabelLayer.allCases) { Text($0.title).tag($0) }
-                                }
-                                .fixedSize()
-                            }
-                            SettingRow(localized("Opacity", "不透明度")) {
-                                Slider(value: $model.labelOpacity, in: 0.3...1, step: 0.05) {
-                                    Text(localized("Label opacity", "标签不透明度"))
-                                }
-                                .frame(width: 150 * scale)
-                                .accessibilityValue(localized("\(Int((model.labelOpacity * 100).rounded())) percent", "\(Int((model.labelOpacity * 100).rounded()))%"))
-                            }
-                        }
-
-                        if model.showHUD && model.showDesktopLabels {
-                            SettingRow(localized("Switch cue", "切换提示模式")) {
-                                Picker(localized("Switch cue", "切换提示模式"), selection: $model.highlightLabel) {
-                                    Text(localized("Banner", "独立提示")).tag(false)
-                                    Text(localized("Highlight label", "高亮桌面标签")).tag(true)
-                                }
-                                .fixedSize()
-                            }
-                        }
-                        if model.showHUD && !model.settings.usesLabelCue {
-                            SettingRow(localized("Banner position", "切换提示位置")) {
-                                Picker(localized("Banner position", "切换提示位置"), selection: $model.bannerPosition) {
-                                    ForEach(BannerPosition.allCases, id: \.self) { Text($0.title).tag($0) }
-                                }
-                                .fixedSize()
-                            }
-                            SettingRow(localized("Banner size", "切换提示大小")) {
-                                Slider(value: $model.bannerPoints, in: 16...72, step: 2) {
-                                    Text(localized("Banner size", "切换提示大小"))
-                                }
-                                .frame(width: 120 * scale)
-                                Text("\(Int(model.bannerPoints)) pt").monospacedDigit()
-                            }
-                        }
-                        if model.showHUD {
-                            Button(localized("Preview on all displays", "在所有显示器上预览")) {
-                                model.previewBanners()
-                            }
-                        }
-
-                        if model.showDesktopLabels {
-                            SettingRow(localized("Label size", "桌面标签大小")) {
-                                Picker(localized("Label text size", "桌面标签文字大小"), selection: $model.overlayTextSize) {
-                                    ForEach(OverlayTextSize.allCases) { Text($0.title).tag($0) }
-                                }
-                                .fixedSize()
-                            }
-                        }
-
-                        SettingRow(localized("Open with double-tap ⌃ (or ⌃⌥S)", "双击 ⌃ 或按 ⌃⌥S 打开")) {
-                            Toggle(localized("Open SpaceKeeper by double-tapping Control, or with Control Option S", "双击 Control 或按 Control Option S 打开 SpaceKeeper"), isOn: $model.openWithModifierTap)
-                        }
-                        .help(localized("Tap Control twice quickly (or press Control-Option-S) to open or close SpaceKeeper from any app.", "在任何应用中双击 Control 或按 ⌃⌥S 打开或关闭 SpaceKeeper。"))
-                        SettingRow(localized("Notify when pinned order changes", "固定顺序改变时通知我")) {
-                            Toggle(localized("Notify when pinned order changes", "固定顺序改变时通知我"), isOn: $model.notifyPinMoves)
-                        }
-                        SettingRow(localized("Launch at login", "登录时启动")) {
-                            Toggle(localized("Launch at login", "登录时启动"), isOn: $model.launchAtLogin)
-                        }
+                        .fixedSize()
                     }
-                    .padding(.trailing, 4)
+                    SettingRow(localized("Layer", "标签层级")) {
+                        Picker(localized("Label layer", "标签层级"), selection: $model.labelLayer) {
+                            ForEach(LabelLayer.allCases) { Text($0.title).tag($0) }
+                        }
+                        .fixedSize()
+                    }
+                    SettingRow(localized("Opacity", "不透明度")) {
+                        Slider(value: $model.labelOpacity, in: 0.3...1, step: 0.05) {
+                            Text(localized("Label opacity", "标签不透明度"))
+                        }
+                        .frame(width: 150)
+                        .accessibilityValue(localized("\(Int((model.labelOpacity * 100).rounded())) percent", "\(Int((model.labelOpacity * 100).rounded()))%"))
+                    }
+                }
+
+            }
+            Section(localized("Switch cue", "切换提示")) {
+                SettingRow(localized("Show name when switching", "切换桌面时显示名称")) {
+                    Toggle(localized("Show name when switching", "切换桌面时显示名称"), isOn: $model.showHUD)
+                }
+                if model.showHUD && model.showDesktopLabels {
+                    SettingRow(localized("Switch cue", "切换提示模式")) {
+                        Picker(localized("Switch cue", "切换提示模式"), selection: $model.highlightLabel) {
+                            Text(localized("Banner", "独立提示")).tag(false)
+                            Text(localized("Highlight label", "高亮桌面标签")).tag(true)
+                        }
+                        .fixedSize()
+                    }
+                }
+                if model.showHUD && !model.showDesktopLabels {
+                    Text(localized("Enable desktop labels to highlight them instead of showing a banner.",
+                                   "开启桌面标签后，可选择直接高亮标签。"))
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                if model.showHUD && !model.settings.usesLabelCue {
+                    SettingRow(localized("Banner position", "切换提示位置")) {
+                        Picker(localized("Banner position", "切换提示位置"), selection: $model.bannerPosition) {
+                            ForEach(BannerPosition.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .fixedSize()
+                    }
+                    SettingRow(localized("Banner size", "切换提示大小")) {
+                        Slider(value: $model.bannerPoints, in: 16...72, step: 2) {
+                            Text(localized("Banner size", "切换提示大小"))
+                        }
+                        .frame(width: 120)
+                        Text("\(Int(model.bannerPoints)) pt").monospacedDigit()
+                    }
+                }
+                if model.showHUD {
+                    Button(localized("Preview on all displays", "在所有显示器上预览")) {
+                        model.previewBanners()
+                    }
+                }
+
+                if model.showDesktopLabels {
+                    SettingRow(localized("Label size", "桌面标签大小")) {
+                        Picker(localized("Label text size", "桌面标签文字大小"), selection: $model.overlayTextSize) {
+                            ForEach(OverlayTextSize.allCases) { Text($0.title).tag($0) }
+                        }
+                        .fixedSize()
+                    }
+                }
+
+            }
+            Section(localized("Startup & shortcuts", "启动与快捷键")) {
+                SettingRow(localized("Open with double-tap ⌃ (or ⌃⌥S)", "双击 ⌃ 或按 ⌃⌥S 打开")) {
+                    Toggle(localized("Open SpaceKeeper by double-tapping Control, or with Control Option S", "双击 Control 或按 Control Option S 打开 SpaceKeeper"), isOn: $model.openWithModifierTap)
+                }
+                .help(localized("Tap Control twice quickly (or press Control-Option-S) to open or close SpaceKeeper from any app.", "在任何应用中双击 Control 或按 ⌃⌥S 打开或关闭 SpaceKeeper。"))
+                SettingRow(localized("Notify when pinned order changes", "固定顺序改变时通知我")) {
+                    Toggle(localized("Notify when pinned order changes", "固定顺序改变时通知我"), isOn: $model.notifyPinMoves)
+                }
+                SettingRow(localized("Launch at login", "登录时启动")) {
+                    Toggle(localized("Launch at login", "登录时启动"), isOn: $model.launchAtLogin)
                 }
             }
         }
+        .formStyle(.grouped)
         .toggleStyle(.switch)
-        .skControlSize()
-        .id("settings")
+    }
+}
+
+struct DesktopManagement: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                if !model.pinAlerts.isEmpty { PinAlertsView() }
+                if model.autoRearrangeEnabled { AutoRearrangeBanner() }
+                DesktopGridView(displays: model.snapshot.displays, columns: 5, compact: false)
+            }.padding(20)
+        }
     }
 }
 
@@ -1172,53 +980,12 @@ private struct SettingRow<Control: View>: View {
 
 // --- FOOTER, DIAGNOSTICS, HELPERS -----------------------------------------
 // Bottom row: permission/shortcut settings button and Quit.
-private struct FooterView: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack {
-            if !model.accessibilityTrusted {
-                Button(localized("Enable Switching…", "启用切换…")) { model.requestAccessibility() }
-                    .help(localized("SpaceKeeper needs Accessibility permission to press your Switch to Desktop shortcuts.", "使用切换桌面快捷键需要辅助功能权限。"))
-            } else {
-                Button(localized("Shortcut Settings…", "快捷键设置…")) { SystemUI.openKeyboardShortcuts() }
-                    .help(localized("Make sure “Switch to Desktop N” is on under Mission Control.", "请在调度中心的快捷键设置中开启「切换到桌面 N」。"))
-            }
-            Spacer()
-            // Always-visible text size controls (also ⌘− / ⌘+).
-            Button {
-                model.panelTextSize = model.panelTextSize.smaller
-            } label: {
-                Text("A").skFont(.caption, weight: .semibold)
-            }
-            .disabled(model.panelTextSize == .standard)
-            .help(localized("Smaller text (⌘−)", "缩小文字 (⌘−)"))
-            .accessibilityLabel(localized("Smaller text", "缩小文字"))
-            .accessibilityValue(model.panelTextSize.title)
-            Button {
-                model.panelTextSize = model.panelTextSize.bigger
-            } label: {
-                Text("A").skFont(.title3, weight: .semibold)
-            }
-            .disabled(model.panelTextSize == .largest)
-            .help(localized("Larger text (⌘+)", "放大文字 (⌘+)"))
-            .accessibilityLabel(localized("Larger text", "放大文字"))
-            .accessibilityValue(model.panelTextSize.title)
-            Button(localized("Quit", "退出")) { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
-                .accessibilityLabel(localized("Quit SpaceKeeper", "退出 SpaceKeeper"))
-        }
-        .skControlSize()
-    }
-}
-
 // MARK: - Diagnostics
 
 // Collapsible report (AppModel.diagnosticsReport) with a Copy button —
 // useful when something isn't working.
-private struct DiagnosticsView: View {
+struct DiagnosticsView: View {
     @Environment(AppModel.self) private var model
-    @Environment(PanelScroller.self) private var scroller: PanelScroller?
     @State private var isExpanded = false
 
     var body: some View {
@@ -1260,14 +1027,6 @@ private struct DiagnosticsView: View {
         }
         .skFont(.callout)
         .id("diagnostics")
-        // Bring the report into view when it opens (it may be below the bottom of the screen).
-        .onChange(of: isExpanded) { _, expanded in
-            guard expanded else { return }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(250))
-                scroller?.scroll(to: "diagnostics")
-            }
-        }
     }
 }
 

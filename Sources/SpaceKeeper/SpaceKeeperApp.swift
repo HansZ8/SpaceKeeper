@@ -53,9 +53,8 @@ import AppKit
 import SwiftUI
 
 // The app itself.
-// SpaceKeeper has no ordinary windows: its menu bar icon is created by
-// StatusItemController and its panel by QuickPanelController. SwiftUI
-// still needs at least one "scene", so we declare an empty Settings scene.
+// The accessory app owns an AppKit preferences window and a nonactivating
+// switcher panel. Keep the SwiftUI scene free of extra launch windows.
 @main
 struct SpaceKeeperApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate

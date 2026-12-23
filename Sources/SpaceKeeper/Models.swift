@@ -91,6 +91,17 @@ nonisolated struct SpaceSnapshot: Hashable, Sendable {
         display(withID: space.displayID)?.currentSpace?.key == space.key
     }
 
+    // Resolve once when the switcher opens. A focus change during editing
+    // should never move the text field to a different display.
+    func panelDisplays(onlyCurrent: Bool, openingID: String?) -> [DisplaySpaces] {
+        guard onlyCurrent else { return displays }
+        let selected = openingID.flatMap { requested in
+            displays.first { $0.id.caseInsensitiveCompare(requested) == .orderedSame }
+        }
+            ?? activeSpace.flatMap { display(withID: $0.displayID) } ?? displays.first
+        return selected.map { [$0] } ?? []
+    }
+
     func switches(since old: Self) -> [SpaceInfo] {
         displays.compactMap { display in
             guard let before = old.display(withID: display.id)?.currentSpace,
@@ -423,6 +434,7 @@ nonisolated enum BannerPosition: String, Codable, CaseIterable {
 // is missing from older saved data, so adding a new setting never wipes
 // the user's existing choices.
 nonisolated struct AppSettings: Codable, Hashable, Sendable {
+    var currentDisplayOnly = false
     var showHUD = true
     var highlightLabel = false
     var usesLabelCue: Bool { showHUD && highlightLabel && showDesktopLabels }
@@ -439,7 +451,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var panelTextSize: PanelTextSize = .standard
 
     enum CodingKeys: String, CodingKey {
-        case bannerPosition, bannerPoints, highlightLabel
+        case bannerPosition, bannerPoints, highlightLabel, currentDisplayOnly
         case showHUD, showNameInMenuBar, showDesktopLabels, labelCorner, labelLayer, labelOpacity, notifyPinMoves, openWithModifierTap, overlayTextSize, panelTextSize
     }
 
@@ -449,6 +461,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
+        currentDisplayOnly = try c.decodeIfPresent(Bool.self, forKey: .currentDisplayOnly) ?? false
         highlightLabel = try c.decodeIfPresent(Bool.self, forKey: .highlightLabel) ?? false
         showHUD = try c.decodeIfPresent(Bool.self, forKey: .showHUD) ?? d.showHUD
         showNameInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showNameInMenuBar) ?? d.showNameInMenuBar

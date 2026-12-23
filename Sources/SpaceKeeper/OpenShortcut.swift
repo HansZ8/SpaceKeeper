@@ -58,12 +58,13 @@ final class QuickPanelController {
         let panel = self.panel ?? makePanel()
         self.panel = panel
 
-        // Centre at the top of the screen that has the menu bar icon
-        // (or the main screen): the window spans the screen's width and the
-        // panel sits centred at its top; the transparent rest lets clicks through.
-        let screen = Self.statusButton()?.window?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main ?? NSScreen.screens.first
+        model.openingDisplayID = screen.flatMap { SpaceReader.uuid(of: $0) }
         if let visible = screen?.visibleFrame {
             let height = PanelMetrics.windowHeight(forScreenHeight: visible.height)
+            model.panelWidthLimit = visible.width - 32
+            model.panelHeightLimit = height - 24
             panel.setFrame(NSRect(x: visible.minX, y: visible.maxY - height - 6,
                                   width: visible.width, height: height), display: true)
         }
@@ -88,6 +89,7 @@ final class QuickPanelController {
 
     func close() {
         panel?.orderOut(nil)
+        if model.editingInSwitcher { model.renamingKey = nil }
         if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         outsideClickMonitor = nil
@@ -129,8 +131,8 @@ final class QuickPanelController {
 
         let content = MenuPanelView()
             .environment(model)
-            .background(.regularMaterial, in: .rect(cornerRadius: 14))
-            .clipShape(.rect(cornerRadius: 14))
+            .overlayBackground(solid: A11y.reduceTransparency || A11y.increaseContrast,
+                               shape: .rect(cornerRadius: 24, style: .continuous))
             .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         let host = NSHostingView(rootView: content)
@@ -141,19 +143,4 @@ final class QuickPanelController {
         return panel
     }
 
-    private static func statusButton() -> NSStatusBarButton? {
-        for window in NSApp.windows {
-            if let button = find(in: window.contentView) { return button }
-        }
-        return nil
-    }
-
-    private static func find(in view: NSView?) -> NSStatusBarButton? {
-        guard let view else { return nil }
-        if let button = view as? NSStatusBarButton { return button }
-        for subview in view.subviews {
-            if let button = find(in: subview) { return button }
-        }
-        return nil
-    }
 }

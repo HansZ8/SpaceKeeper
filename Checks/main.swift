@@ -54,3 +54,14 @@ assert(preferences.usesLabelCue)
 preferences.showHUD = false
 assert(!preferences.usesLabelCue)
 print("Cue selection checks passed")
+
+assert(!saved.currentDisplayOnly)
+assert(initial.panelDisplays(onlyCurrent: false, openingID: "B") == [a, b])
+assert(initial.panelDisplays(onlyCurrent: true, openingID: "b") == [b])
+assert(focus.panelDisplays(onlyCurrent: true, openingID: "A") == [a])
+assert(focus.panelDisplays(onlyCurrent: true, openingID: "unplugged") == [b])
+assert(SpaceSnapshot.empty.panelDisplays(onlyCurrent: true, openingID: nil).isEmpty)
+preferences.currentDisplayOnly = true
+let restored = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
+assert(restored.currentDisplayOnly && restored.highlightLabel)
+print("Scope and settings checks passed")

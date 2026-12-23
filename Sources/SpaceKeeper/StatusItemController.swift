@@ -78,6 +78,7 @@ final class StatusItemController: NSObject {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
             menu.addItem(withTitle: localized("Open SpaceKeeper", "打开 SpaceKeeper"), action: #selector(openPanel), keyEquivalent: "").target = self
+            menu.addItem(withTitle: localized("Settings…", "设置…"), action: #selector(settings), keyEquivalent: ",").target = self
             menu.addItem(.separator())
             menu.addItem(withTitle: localized("Quit SpaceKeeper", "退出 SpaceKeeper"), action: #selector(quit), keyEquivalent: "q").target = self
             item.menu = menu
@@ -89,6 +90,7 @@ final class StatusItemController: NSObject {
     }
 
     @objc private func openPanel() { model.toggleQuickPanel() }
+    @objc private func settings() { model.openPreferences() }
     @objc private func quit() { NSApp.terminate(nil) }
 
     // MARK: Icons
