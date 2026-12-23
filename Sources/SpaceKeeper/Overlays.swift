@@ -161,7 +161,14 @@ extension View {
 // A label can take focus only during an explicit jump. Its Space is checked
 // before activation because display reconfiguration can move a window.
 private final class ResidentLabel: NSPanel {
-    var focusing = false
+    private static let idleBehavior: NSWindow.CollectionBehavior = [.stationary, .ignoresCycle, .fullScreenNone]
+    var focusing = false {
+        didSet {
+            // A stationary window cannot initiate a Space switch. Only the
+            // destination opts into normal activation until focus is handed off.
+            collectionBehavior = focusing ? [] : Self.idleBehavior
+        }
+    }
     var idleLevel: NSWindow.Level = .normal
     var hiddenLabel = false
     override var canBecomeKey: Bool { focusing }
@@ -176,7 +183,8 @@ private final class ResidentLabel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         animationBehavior = .none
-        collectionBehavior = []
+        // Keep desktop labels out of Mission Control’s window layout and App Exposé.
+        collectionBehavior = Self.idleBehavior
         setAccessibilityElement(false)
     }
 
@@ -297,6 +305,7 @@ final class DesktopLabelManager {
     func isSettled(_ target: SpaceInfo) -> Bool {
         guard let panel = panels[target.key],
               let screen = SpaceReader.screen(forDisplayID: target.displayID),
+              panel.collectionBehavior.contains(.stationary),
               screen.visibleFrame.contains(panel.frame), !panel.isKeyWindow, !panel.focusing,
               panel.belongs(to: target.managedID), panel.level == panel.idleLevel,
               pulses[target.key]?.running == false else { return false }
