@@ -75,6 +75,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // and start the model (AppModel.start() begins watching your Spaces).
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // menu bar only, no Dock icon
+        if CommandLine.arguments.contains("--probe-labels") {
+            Task {
+                await DesktopLabelManager().probe(model)
+                NSApp.terminate(nil)
+            }
+            return
+        }
         model.start()
         statusItem = StatusItemController(model: model)
         if CommandLine.arguments.contains("--verify-anchors") {
