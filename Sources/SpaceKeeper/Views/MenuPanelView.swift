@@ -524,14 +524,14 @@ private struct DesktopTile: View {
                 withAnimation(reduceMotion ? nil : .snappy) { model.move(key: key, to: space) }
                 return true
             } isTargeted: { isDropTarget = $0 && isDesktop }
-            .help(compact && isDesktop ? localized("Double-click to rename", "双击重命名") : isDesktop
+            .help(compact && isDesktop ? localized("Click to switch · Right-click to rename", "单击切换 · 右键重命名") : isDesktop
                   ? localized("\(name) — click to jump, double-click to rename, drag to reorder, right-click to choose a colour", "\(name) — 单击切换，双击重命名，拖动排序，右键选择颜色")
                   : localized("\(name) — a full-screen app. Click to go to it.", "\(name) — 单击切换到此全屏应用。"))
             // VoiceOver: one button per tile, with the other actions in its Actions menu.
             .accessibilityElement(children: (isRenaming || isConfirmingRemove) ? .contain : .ignore)
             .accessibilityLabel(summary)
             .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-            .accessibilityHint(compact && isDesktop ? localized("Double-click to rename", "双击重命名") : isDesktop ? localized("Jumps to this desktop. More actions are in the Actions menu.", "切换到此桌面。在操作菜单中查看更多操作。") : localized("Goes to this full-screen app.", "切换到此全屏应用。"))
+            .accessibilityHint(compact && isDesktop ? localized("Click to switch · Right-click to rename", "单击切换 · 右键重命名") : isDesktop ? localized("Jumps to this desktop. More actions are in the Actions menu.", "切换到此桌面。在操作菜单中查看更多操作。") : localized("Goes to this full-screen app.", "切换到此全屏应用。"))
             .accessibilityAction { model.jump(to: space) }
             .accessibilityActions {
                 if !compact { accessibilityActionItems }
@@ -698,10 +698,10 @@ private struct DesktopTile: View {
     private func handleClick() {
         guard !isRenaming, !isConfirmingRemove else { return }
         focusedKey.wrappedValue = space.key
-        if (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+        if !compact && (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
             model.startRenaming(space, compact: compact) // second click of a double-click
         } else {
-            model.jump(to: space, waitForDoubleClick: isDesktop)
+            model.jump(to: space, waitForDoubleClick: !compact && isDesktop)
         }
     }
 

@@ -483,7 +483,7 @@ final class AppModel {
     func quickPanelDidOpen() { panelOpenCount += 1 }
 
     /// Jumps to a desktop and closes the panel. When `waitForDoubleClick` is
-    /// true (a mouse click), it waits one double-click interval first, so a
+    /// true (a management grid click), it waits one double-click interval first, so a
     /// second click can turn the action into "rename" instead.
     func jump(to space: SpaceInfo, waitForDoubleClick: Bool = false) {
         pendingJump?.cancel()
@@ -875,8 +875,13 @@ final class AppModel {
                     try? await Task.sleep(for: .milliseconds(250))
                     let opened = quickPanel?.isShown == true
                     let id = labels.windowID(destination.key)
-                    jump(to: destination, waitForDoubleClick: true)
+                    let began = ProcessInfo.processInfo.systemUptime
+                    jump(to: destination)
                     await pendingJump?.value
+                    while switching && !labels.isHighlighted(destination.key) {
+                        try? await Task.sleep(for: .milliseconds(8))
+                    }
+                    let onset = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
                     while switching { try? await Task.sleep(for: .milliseconds(100)) }
                     let animated = labels.isHighlighted(destination.key)
                     for _ in 0..<35 {
@@ -890,7 +895,7 @@ final class AppModel {
                     let ok = same && settled && lastSwitchReport.hasPrefix("Resident label")
                         && (!settings.usesLabelCue || animated) && opened && quickPanel?.isShown == false && result.isVisible(destination) && initial.visibleSpaces
                         .filter { $0.displayID != display.id }.allSatisfy { result.isVisible($0) }
-                    print(ok ? "PASS" : "FAIL", destination.managedID, result.visibleSpaces.map(\.managedID), lastSwitchReport, "same", same, "highlight", animated, "settled", settled)
+                    print(ok ? "PASS" : "FAIL", destination.managedID, result.visibleSpaces.map(\.managedID), lastSwitchReport, "same", same, "highlight", animated, "onsetMs", onset, "settled", settled)
                 }
                 guard initial.visibleSpaces.allSatisfy({ SpaceReader.snapshot().isVisible($0) }) else {
                     print("FAIL restore"); return

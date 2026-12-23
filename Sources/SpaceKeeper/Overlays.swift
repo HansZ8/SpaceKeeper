@@ -251,8 +251,13 @@ final class DesktopLabelManager {
     func activate(_ target: SpaceInfo) async -> Bool {
         guard let panel = panels[target.key], panel.belongs(to: target.managedID) else { return false }
         pulses[target.key]?.cancel()
-        NSApp.deactivate()
-        try? await Task.sleep(for: .milliseconds(200))
+        if NSApp.isActive {
+            NSApp.deactivate()
+            for _ in 0..<12 {
+                if !NSApp.isActive { break }
+                try? await Task.sleep(for: .milliseconds(8))
+            }
+        }
         guard panels[target.key] === panel, panel.belongs(to: target.managedID) else { return false }
         if SpaceReader.snapshot().isVisible(target) { return true }
         panel.focusing = true
@@ -280,7 +285,9 @@ final class DesktopLabelManager {
     }
 
     func isSettled(_ target: SpaceInfo) -> Bool {
-        guard let panel = panels[target.key], !panel.isKeyWindow, !panel.focusing,
+        guard let panel = panels[target.key],
+              let screen = SpaceReader.screen(forDisplayID: target.displayID),
+              screen.visibleFrame.contains(panel.frame), !panel.isKeyWindow, !panel.focusing,
               panel.belongs(to: target.managedID), panel.level == panel.idleLevel,
               pulses[target.key]?.running == false else { return false }
         return panel.hiddenLabel || panel.level == .floating || behindApps(panel, target.managedID)
@@ -332,6 +339,9 @@ final class DesktopLabelManager {
             solid: A11y.reduceTransparency || A11y.increaseContrast
         ))
         let size = host.fittingSize
+        // The titled panel uses fullSizeContentView. Automatic hosting constraints
+        // otherwise add title-bar height after placement, growing downwards.
+        host.sizingOptions = []
         if let previous = panel.contentView as? NSHostingView<DesktopLabelView> {
             if previous.rootView.name != name || previous.rootView.corner != settings.labelCorner {
                 pulse.cancel()
@@ -345,6 +355,11 @@ final class DesktopLabelManager {
         let x = settings.labelCorner.isLeft ? frame.minX : frame.maxX - size.width
         let y = settings.labelCorner.isBottom ? frame.minY : frame.maxY - size.height
         panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        let actual = panel.frame
+        if !frame.contains(actual) {
+            panel.setFrameOrigin(CGPoint(x: max(frame.minX, min(actual.minX, frame.maxX - actual.width)),
+                                         y: max(frame.minY, min(actual.minY, frame.maxY - actual.height))))
+        }
     }
 }
 
