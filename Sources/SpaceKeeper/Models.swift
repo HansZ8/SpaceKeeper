@@ -665,13 +665,17 @@ extension ThumbnailSlot {
             let imageCenter = center + (aligned ? 5 : 0)
             y = centered ? imageCenter : center - h / 2 + 12
         }
-        // Move covers down 3 pt from the previous 1 pt upward offset.
+        // Only expanded titles need an offset below the preview.
         let coversTitle = compact || !centered
         let height: CGFloat = coversTitle ? 18 : 22
-        let bottom = y - (coversTitle ? 2 : 0) - height / 2
-        let width = min(240, pitch - 5)
+        let bottom = y - (!compact && coversTitle ? 2 : 0) - height / 2
+        let width = compact ? min(57, pitch - 5) : pitch - 5
         let frames = boxes.map { box in
-            let half = min(width / 2, box.midX - screen.minX, screen.maxX - box.midX)
+            // WindowManager tiles include 15 pt of gutter on each side.
+            // Leave another 4 pt inside the image on either edge.
+            let limit = aligned ? box.width - 38 : box.width - 8
+            let available = h < 44 ? width : min(width, limit)
+            let half = min(available / 2, box.midX - screen.minX, screen.maxX - box.midX)
             return CGRect(x: box.midX - half, y: bottom, width: half * 2, height: height)
         }
         guard frames.allSatisfy({ $0.size.width >= 25 }) else { return nil }

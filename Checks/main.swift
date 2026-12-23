@@ -78,7 +78,7 @@ let badge = ThumbnailSlot.captionFrames([slot], screen: left, primaryTop: 1080, 
 assert(badge?.midX == -1080 && badge?.midY == 735)
 assert(ThumbnailSlot.captionFrames([slot], screen: CGRect(x: 0, y: 0, width: 1920, height: 1080), primaryTop: 1080) == nil)
 let collapsed = ThumbnailSlot(frame: CGRect(x: -1160, y: 300, width: 160, height: 22), number: 1)
-assert(ThumbnailSlot.captionFrames([collapsed], screen: left, primaryTop: 1080, centered: true)?.first?.maxY == 776)
+assert(ThumbnailSlot.captionFrames([collapsed], screen: left, primaryTop: 1080, centered: true)?.first?.maxY == 778)
 let above = CGRect(x: 0, y: 1080, width: 1440, height: 900)
 let upper = ThumbnailSlot(frame: CGRect(x: 300, y: -880, width: 120, height: 80), number: 2)
 assert(ThumbnailSlot.captionFrames([upper], screen: above, primaryTop: 1080, centered: true)?.first?.midY == 1920)
@@ -124,7 +124,7 @@ let narrow = (0..<3).map { i in
 }
 let folded = ThumbnailSlot.captionFrames(narrow, screen: primary, primaryTop: 900, centered: true)!
 assert(folded.map(\.midX) == [32,94,156])
-assert(folded.allSatisfy { $0.midY == 878 && $0.height == 18 })
+assert(folded.allSatisfy { $0.midY == 880 && $0.height == 18 })
 assert(zip(folded,folded.dropFirst()).allSatisfy { $0.maxX < $1.minX })
 let legend = ThumbnailSlot.legend(count: 3, screen: left, safeTop: 32)
 assert(legend.count == 3 && legend[1].midX == left.midX && legend.allSatisfy { left.contains($0) })
@@ -147,7 +147,7 @@ for compact in [true, false] {
     let screen = CGRect(x: -196, y: 982, width: 2048, height: 1152)
     let frames = ThumbnailSlot.captionFrames(items, screen: screen, primaryTop: 982, centered: true)!
     assert(frames.map(\.midX) == xs)
-    assert(frames.allSatisfy { $0.midY == (compact ? 2112 : 2056.5) })
+    assert(frames.allSatisfy { $0.midY == (compact ? 2114 : 2056.5) })
 }
 print("WindowManager visibility and dual-screen geometry passed")
 assert(!restored.missionCentered)
@@ -164,3 +164,7 @@ let middle = ThumbnailSlot.captionFrames(axItems, screen: builtIn, primaryTop: 9
 assert(covered.map(\.midX) == [669,839] && covered.allSatisfy { $0.midY == 832 && $0.height == 18 && $0.minY == 823 })
 assert(middle.map(\.midX) == [669,839] && middle.allSatisfy { $0.midY == 891.5 && $0.height == 22 })
 print("System title coverage, window alignment and preference checks passed")
+
+assert(covered.allSatisfy { $0.width == 132 })
+assert(ThumbnailSlot.captionFrames(narrow, screen: primary, primaryTop: 900) == folded)
+assert(folded.allSatisfy { $0.width <= 57 })

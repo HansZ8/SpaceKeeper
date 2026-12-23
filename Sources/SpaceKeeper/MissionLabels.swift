@@ -167,16 +167,19 @@ private final class CaptionPanel: NSPanel {
             glass.cornerRadius = slot.height * 5 / 24
             let preferred: CGFloat = cover ? 11.5 : 13
             let minimum: CGFloat = cover ? 10 : 11
-            // The cell includes its own insets. Stop shrinking at the
-            // legibility floor and let AppKit truncate the remaining text.
+            // Measure without a truncation token or the previous compact frame.
+            label.lineBreakMode = .byClipping
+            let padding: CGFloat = slot.width > 64 ? 18 : 6
+            var required: CGFloat = 0
             for points in stride(from: preferred, through: minimum, by: -0.5) {
-                label.font = .systemFont(ofSize: points, weight: .semibold)
-                let size = label.intrinsicContentSize
-                if size.width + 4 <= slot.width && size.height <= slot.height - 2 { break }
+                let font = NSFont.systemFont(ofSize: points, weight: .semibold)
+                label.font = font
+                let textWidth = (title as NSString).size(withAttributes: [.font: font]).width
+                required = ceil(max(textWidth + 4, label.cell?.cellSize.width ?? 0))
+                if required + 4 <= slot.width && label.intrinsicContentSize.height <= slot.height - 2 { break }
             }
-            let natural = ceil(label.intrinsicContentSize.width)
-            let padding: CGFloat = cover ? 6 : 10
-            fittedWidth = min(slot.width, max(cover ? 44 : 0, natural + padding))
+            fittedWidth = min(slot.width, max(cover ? 44 : 0, required + padding))
+            if required + 4 > fittedWidth { label.lineBreakMode = .byTruncatingTail }
         }
         let natural = label.intrinsicContentSize
         let width = fittedWidth
