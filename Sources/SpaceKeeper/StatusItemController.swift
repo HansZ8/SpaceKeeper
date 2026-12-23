@@ -52,9 +52,9 @@ final class StatusItemController: NSObject {
 
         var spoken = "SpaceKeeper"
         if let space = model.currentSpace { spoken += ", current Space: \(model.displayName(for: space))" }
-        if hasAlert { spoken += ", warning: pinned order changed" }
+        if hasAlert { spoken += localized(", warning: pinned order changed", "，注意：固定顺序已改变") }
         button.setAccessibilityLabel(spoken)
-        button.toolTip = "SpaceKeeper — click to show your desktops (double-tap Control)"
+        button.toolTip = localized("SpaceKeeper — click to show your desktops (double-tap Control)", "SpaceKeeper — 单击或双击 Control 查看桌面")
     }
 
     /// Re-runs update() whenever any AppModel value it reads changes.
@@ -77,9 +77,9 @@ final class StatusItemController: NSObject {
     @objc private func clicked(_ sender: NSStatusBarButton) {
         if NSApp.currentEvent?.type == .rightMouseUp {
             let menu = NSMenu()
-            menu.addItem(withTitle: "Open SpaceKeeper", action: #selector(openPanel), keyEquivalent: "").target = self
+            menu.addItem(withTitle: localized("Open SpaceKeeper", "打开 SpaceKeeper"), action: #selector(openPanel), keyEquivalent: "").target = self
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Quit SpaceKeeper", action: #selector(quit), keyEquivalent: "q").target = self
+            menu.addItem(withTitle: localized("Quit SpaceKeeper", "退出 SpaceKeeper"), action: #selector(quit), keyEquivalent: "q").target = self
             item.menu = menu
             item.button?.performClick(nil) // shows the menu
             item.menu = nil                // so the next left-click opens the panel again

@@ -195,11 +195,11 @@ enum SpaceSwitcher {
         var message: String {
             switch self {
             case .notTrusted:
-                "SpaceKeeper doesn't have Accessibility permission. See Diagnostics below."
+                localized("SpaceKeeper doesn't have Accessibility permission. See Diagnostics below.", "SpaceKeeper 没有辅助功能权限，请查看下方诊断信息。")
             case .beyondShortcuts(let n):
-                "macOS only has shortcuts for Desktops 1–16, so SpaceKeeper can't jump to Desktop \(n)."
+                localized("macOS only has shortcuts for Desktops 1–16, so SpaceKeeper can't jump to Desktop \(n).", "macOS 仅支持桌面 1–16 的快捷键，无法跳转到桌面 \(n)。")
             case .shortcutOff(let n):
-                "macOS’s “Switch to Desktop \(n)” shortcut is off. Click “Turn On Shortcuts” above."
+                localized("macOS’s “Switch to Desktop \(n)” shortcut is off. Click “Turn On Shortcuts” above.", "切换到桌面 \(n) 的快捷键已关闭。请点按上方的「开启快捷键」。")
             }
         }
     }

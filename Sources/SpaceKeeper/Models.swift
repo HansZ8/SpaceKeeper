@@ -58,8 +58,8 @@ nonisolated struct SpaceInfo: Identifiable, Hashable, Sendable {
 
     var defaultName: String {
         switch kind {
-        case .desktop: "Desktop \(index)"
-        case .fullScreen: appName.map { "\($0) (full screen)" } ?? "Full-screen app"
+        case .desktop: localized("Desktop \(index)", "桌面 \(index)")
+        case .fullScreen: appName.map { localized("\($0) (full screen)", "\($0)（全屏）") } ?? localized("Full-screen app", "全屏应用")
         }
     }
 }
@@ -180,16 +180,16 @@ nonisolated enum DesktopColor: String, CaseIterable, Identifiable, Sendable {
 
     var name: String {
         switch self {
-        case .yellow: "Yellow"
-        case .orange: "Orange"
-        case .skyBlue: "Sky blue"
-        case .mint: "Mint"
-        case .pink: "Pink"
-        case .navy: "Navy"
-        case .plum: "Plum"
-        case .forest: "Forest"
-        case .brick: "Brick"
-        case .slate: "Slate"
+        case .yellow: localized("Yellow", "黄色")
+        case .orange: localized("Orange", "橙色")
+        case .skyBlue: localized("Sky blue", "天蓝")
+        case .mint: localized("Mint", "薄荷绿")
+        case .pink: localized("Pink", "粉红")
+        case .navy: localized("Navy", "藏青")
+        case .plum: localized("Plum", "梅紫")
+        case .forest: localized("Forest", "森林绿")
+        case .brick: localized("Brick", "砖红")
+        case .slate: localized("Slate", "石板灰")
         }
     }
 
@@ -257,26 +257,26 @@ nonisolated struct PinAlert: Identifiable, Hashable, Sendable {
 
     var title: String {
         switch problem {
-        case .outOfOrder: "“\(name)” is out of order"
-        case .otherDisplay: "“\(name)” moved display"
-        case .missing: "“\(name)” is missing"
+        case .outOfOrder: localized("“\(name)” is out of order", "「\(name)」顺序已改变")
+        case .otherDisplay: localized("“\(name)” moved display", "「\(name)」已移至其他显示器")
+        case .missing: localized("“\(name)” is missing", "找不到「\(name)」")
         }
     }
 
     var message: String {
         switch problem {
         case let .outOfOrder(after?, before?):
-            "It should sit after “\(after)” and before “\(before)”."
+            localized("It should sit after “\(after)” and before “\(before)”.", "应位于「\(after)」和「\(before)」之间。")
         case let .outOfOrder(after?, nil):
-            "It should sit after “\(after)”."
+            localized("It should sit after “\(after)”.", "应位于「\(after)」之后。")
         case let .outOfOrder(nil, before?):
-            "It should sit before “\(before)”."
+            localized("It should sit before “\(before)”.", "应位于「\(before)」之前。")
         case .outOfOrder(nil, nil):
-            "It's no longer in its pinned order."
+            localized("It's no longer in its pinned order.", "桌面偏离了固定顺序。")
         case let .otherDisplay(display):
-            "It was pinned on \(expectedDisplayName) but is now on \(display)."
+            localized("It was pinned on \(expectedDisplayName) but is now on \(display).", "原先固定在 \(expectedDisplayName)，当前位于 \(display)。")
         case .missing:
-            "This pinned desktop no longer exists on \(expectedDisplayName). It may have been closed in Mission Control."
+            localized("This pinned desktop no longer exists on \(expectedDisplayName). It may have been closed in Mission Control.", "\(expectedDisplayName) 上已找不到此桌面，可能已在调度中心关闭。")
         }
     }
 }
@@ -290,10 +290,10 @@ nonisolated enum LabelCorner: String, Codable, CaseIterable, Identifiable, Senda
     var id: Self { self }
     var title: String {
         switch self {
-        case .topLeft: "Top left"
-        case .topRight: "Top right"
-        case .bottomLeft: "Bottom left"
-        case .bottomRight: "Bottom right"
+        case .topLeft: localized("Top left", "左上角")
+        case .topRight: localized("Top right", "右上角")
+        case .bottomLeft: localized("Bottom left", "左下角")
+        case .bottomRight: localized("Bottom right", "右下角")
         }
     }
     var isLeft: Bool { self == .topLeft || self == .bottomLeft }
@@ -307,8 +307,8 @@ nonisolated enum LabelLayer: String, Codable, CaseIterable, Identifiable, Sendab
     var id: Self { self }
     var title: String {
         switch self {
-        case .desktop: "On wallpaper"
-        case .floating: "Above windows"
+        case .desktop: localized("On wallpaper", "壁纸上方")
+        case .floating: localized("Above windows", "窗口上方")
         }
     }
 }
@@ -322,10 +322,10 @@ nonisolated enum PanelTextSize: String, Codable, CaseIterable, Identifiable, Sen
     var id: Self { self }
     var title: String {
         switch self {
-        case .standard: "Standard"
-        case .large: "Large"
-        case .extraLarge: "Extra large"
-        case .largest: "Largest (200 %)"
+        case .standard: localized("Standard", "标准")
+        case .large: localized("Large", "大")
+        case .extraLarge: localized("Extra large", "特大")
+        case .largest: localized("Largest (200 %)", "最大 (200 %)")
         }
     }
     /// Multiplier applied to every font, icon and the panel width.
@@ -348,9 +348,9 @@ nonisolated enum OverlayTextSize: String, Codable, CaseIterable, Identifiable, S
     var id: Self { self }
     var title: String {
         switch self {
-        case .standard: "Standard"
-        case .large: "Large"
-        case .extraLarge: "Extra large"
+        case .standard: localized("Standard", "标准")
+        case .large: localized("Large", "大")
+        case .extraLarge: localized("Extra large", "特大")
         }
     }
     var hudPoints: CGFloat {

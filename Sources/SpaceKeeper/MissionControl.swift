@@ -32,11 +32,11 @@ enum MissionControl {
 
         var message: String {
             switch self {
-            case .notTrusted: "SpaceKeeper needs Accessibility permission to add or remove desktops."
-            case .dockNotFound: "Couldn't find the Dock."
-            case .didNotOpen: "Mission Control didn't open in time. Try again."
-            case .controlNotFound: "Couldn't find Mission Control's desktop controls. A macOS update may have changed them."
-            case .desktopsChanged: "Your desktops changed while SpaceKeeper was checking, so it didn't act. Try again."
+            case .notTrusted: localized("SpaceKeeper needs Accessibility permission to add or remove desktops.", "增删桌面需要辅助功能权限。")
+            case .dockNotFound: localized("Couldn't find the Dock.", "找不到程序坞。")
+            case .didNotOpen: localized("Mission Control didn't open in time. Try again.", "打开调度中心超时，请重试。")
+            case .controlNotFound: localized("Couldn't find Mission Control's desktop controls. A macOS update may have changed them.", "未找到调度中心的桌面控件，系统更新可能改变了控件。")
+            case .desktopsChanged: localized("Your desktops changed while SpaceKeeper was checking, so it didn't act. Try again.", "检查时桌面发生变化，操作已取消，请重试。")
             }
         }
     }

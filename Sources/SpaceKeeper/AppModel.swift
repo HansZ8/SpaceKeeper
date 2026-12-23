@@ -192,7 +192,7 @@ final class AppModel {
             parts.append(space.defaultName)
         }
         if snapshot.displays.count > 1 { parts.append(space.displayName) }
-        if isPinned(space) { parts.append("Pinned") }
+        if isPinned(space) { parts.append(localized("Pinned", "已固定")) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -217,7 +217,7 @@ final class AppModel {
     func setColor(_ color: DesktopColor?, for space: SpaceInfo) {
         guard space.kind == .desktop else { return }
         updateConfig(space.key) { $0.color = color }
-        A11y.announce("\(displayName(for: space)): \(color?.name ?? "no colour")")
+        A11y.announce("\(displayName(for: space)): \(color?.name ?? localized("no colour", "无颜色"))")
     }
 
     /// Next colour in the list (then "none", then the first again) — used by
@@ -254,7 +254,7 @@ final class AppModel {
                 updateConfig(key) { $0.pin = SpacePin(displayID: display, order: rank) }
             }
             if autoRearrangeEnabled {
-                statusMessage = "Tip: turn on “Keep Spaces in a fixed order” so macOS doesn't move pinned Spaces."
+                statusMessage = localized("Tip: turn on “Keep Spaces in a fixed order” so macOS doesn't move pinned Spaces.", "开启「保持空间顺序固定」，防止 macOS 移动已固定的空间。")
             }
         }
         evaluatePins()
@@ -273,7 +273,7 @@ final class AppModel {
                 updateConfig(space.key) { $0.pin = SpacePin(displayID: displayID, order: rank) }
             }
         }
-        statusMessage = "Saved the current order of your pinned desktops."
+        statusMessage = localized("Saved the current order of your pinned desktops.", "已保存固定桌面的当前顺序。")
         evaluatePins()
     }
 
@@ -320,7 +320,7 @@ final class AppModel {
                     }
                 } else {
                     let name = item.config.name.trimmingCharacters(in: .whitespaces)
-                    alerts.append(PinAlert(key: item.key, name: name.isEmpty ? "Pinned desktop" : name,
+                    alerts.append(PinAlert(key: item.key, name: name.isEmpty ? localized("Pinned desktop", "已固定的桌面") : name,
                                            expectedDisplayName: displayName, problem: .missing))
                 }
             }
@@ -551,7 +551,7 @@ final class AppModel {
     func addDesktop() {
         guard !isChangingDesktops else { return }
         guard !isAtDesktopLimit else {
-            statusMessage = "You have \(Self.maxDesktopsPerDisplay) desktops, the most macOS allows. Remove one to add another."
+            statusMessage = localized("You have \(Self.maxDesktopsPerDisplay) desktops, the most macOS allows. Remove one to add another.", "已达到 \(Self.maxDesktopsPerDisplay) 个桌面的上限，请先移除一个。")
             return
         }
         MissionControl.noteAddStarted()
@@ -570,9 +570,9 @@ final class AppModel {
             case .failure(let failure):
                 self.statusMessage = failure.message
             case .success where self.snapshot.allSpaces.count > before:
-                self.statusMessage = "Added a desktop. Type in its row to name it."
+                self.statusMessage = localized("Added a desktop. Type in its row to name it.", "已添加桌面，请输入名称。")
             case .success:
-                self.statusMessage = "Mission Control didn't add a desktop. Try again."
+                self.statusMessage = localized("Mission Control didn't add a desktop. Try again.", "调度中心未添加桌面，请重试。")
             }
         }
     }
@@ -605,9 +605,9 @@ final class AppModel {
                 self.updateConfig(space.key) { $0 = SpaceConfig() }
                 self.evaluatePins()
                 self.syncLabels()
-                self.statusMessage = "Removed “\(name)”. Any windows on it moved to another desktop."
+                self.statusMessage = localized("Removed “\(name)”. Any windows on it moved to another desktop.", "已移除「\(name)」，窗口已移至其他桌面。")
             case .success:
-                self.statusMessage = "Mission Control didn't remove “\(name)”. Try again."
+                self.statusMessage = localized("Mission Control didn't remove “\(name)”. Try again.", "未能移除「\(name)」，请重试。")
             }
         }
     }
@@ -626,8 +626,8 @@ final class AppModel {
         do {
             try DockPreferences.setAutoRearrange(enabled)
             statusMessage = enabled
-                ? "macOS will now rearrange Spaces by recent use."
-                : "Space order locked. macOS will no longer move your Spaces around."
+                ? localized("macOS will now rearrange Spaces by recent use.", "macOS 将按最近使用情况排列空间。")
+                : localized("Space order locked. macOS will no longer move your Spaces around.", "已锁定空间顺序。")
         } catch {
             statusMessage = error.localizedDescription
         }
@@ -747,7 +747,7 @@ final class AppModel {
             }
 
             self.statusMessage = done ? nil
-                : "SpaceKeeper couldn't go to “\(name)”. Copy the Diagnostics report and send it for help."
+                : localized("SpaceKeeper couldn't go to “\(name)”. Copy the Diagnostics report and send it for help.", "无法前往「\(name)」，可复制诊断报告以寻求帮助。")
         }
     }
 
@@ -783,7 +783,7 @@ final class AppModel {
                 let moved = await self.switchViaMissionControl(space, startingSpace: startingSpace)
                 self.lastSwitchReport = "Desktop \(number): couldn't hold the keyboard safely, so didn't press keys → "
                     + (moved ? "switched via Mission Control" : "Mission Control didn't switch either")
-                self.statusMessage = moved ? nil : "SpaceKeeper couldn't switch to Desktop \(number). Try again."
+                self.statusMessage = moved ? nil : localized("SpaceKeeper couldn't switch to Desktop \(number). Try again.", "无法切换到桌面 \(number)，请重试。")
                 return
             }
 
@@ -836,7 +836,7 @@ final class AppModel {
                 self.lastSwitchReport = "Desktop \(number): pressed \(shortcut.symbol) while \(frontName) was in front"
                     + (retried ? ", then again with SpaceKeeper in front" : "") + " → \(outcome)"
                 self.statusMessage = moved ? nil
-                    : "SpaceKeeper couldn't switch to Desktop \(number), either with \(shortcut.symbol) or through Mission Control. Copy the Diagnostics report and send it for help."
+                    : localized("SpaceKeeper couldn't switch to Desktop \(number), either with \(shortcut.symbol) or through Mission Control. Copy the Diagnostics report and send it for help.", "快捷键 \(shortcut.symbol) 和调度中心均无法切换到桌面 \(number)，可复制诊断报告以寻求帮助。")
             }
         }
     }
@@ -852,8 +852,8 @@ final class AppModel {
         let count = snapshot.allSpaces.compactMap(\.desktopNumber).max() ?? 1
         let changed = SpaceSwitcher.enableDesktopShortcuts(upTo: count)
         statusMessage = changed > 0
-            ? "Turned on \(changed) “Switch to Desktop” shortcut\(changed == 1 ? "" : "s"). Try a jump arrow."
-            : "Couldn't change the shortcuts. Turn them on in System Settings › Keyboard › Keyboard Shortcuts › Mission Control."
+            ? localized("Turned on \(changed) “Switch to Desktop” shortcut\(changed == 1 ? "" : "s"). Try a jump arrow.", "已开启 \(changed) 个切换桌面快捷键，请试用跳转箭头。")
+            : localized("Couldn't change the shortcuts. Turn them on in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.", "无法更改快捷键，请在系统设置 › 键盘 › 键盘快捷键 › 调度中心开启。")
         refresh(force: true)
     }
 
@@ -981,7 +981,7 @@ final class AppModel {
                     try SMAppService.mainApp.unregister()
                 }
             } catch {
-                statusMessage = "Couldn't change the login item: \(error.localizedDescription)"
+                statusMessage = localized("Couldn't change the login item: \(error.localizedDescription)", "无法更改登录项：\(error.localizedDescription)")
             }
             launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
         }
