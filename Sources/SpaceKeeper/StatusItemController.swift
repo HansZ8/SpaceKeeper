@@ -31,6 +31,7 @@ final class StatusItemController: NSObject {
         self.model = model
         super.init()
         if let button = item.button {
+            model.statusButton = button
             button.target = self
             button.action = #selector(clicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -95,6 +96,7 @@ final class StatusItemController: NSObject {
             item.button?.performClick(nil) // shows the menu
             item.menu = nil                // so the next left-click opens the panel again
         } else {
+            model.statusButton = sender
             model.toggleQuickPanel()
         }
     }

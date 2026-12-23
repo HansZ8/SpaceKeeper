@@ -65,3 +65,9 @@ preferences.currentDisplayOnly = true
 let restored = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
 assert(restored.currentDisplayOnly && restored.highlightLabel)
 print("Scope and settings checks passed")
+
+assert(SwitcherAnchor.center(buttonX: 750, width: 300, available: 1100) == 750)
+assert(SwitcherAnchor.center(buttonX: 1090, width: 300, available: 1100) == 940)
+assert(SwitcherAnchor.center(buttonX: 2, width: 300, available: 1100) == 160)
+assert(SwitcherAnchor.center(buttonX: 2, width: 1300, available: 1100) == 550)
+print("Switcher anchor checks passed")

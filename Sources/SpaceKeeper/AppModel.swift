@@ -56,6 +56,8 @@ final class AppModel {
     private(set) var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
     var statusMessage: String?
     var openingDisplayID: String?
+    @ObservationIgnored weak var statusButton: NSStatusBarButton?
+    var buttonX: CGFloat = 0
     var panelWidthLimit: CGFloat = 900
     var panelHeightLimit: CGFloat = 700
     var panelDisplays: [DisplaySpaces] {

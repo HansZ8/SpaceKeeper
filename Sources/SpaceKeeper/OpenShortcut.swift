@@ -59,10 +59,27 @@ final class QuickPanelController {
         self.panel = panel
 
         let pointer = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main ?? NSScreen.screens.first
+        let screen = SpaceReader.pointerScreen
         model.openingDisplayID = screen.flatMap { SpaceReader.uuid(of: $0) }
         if let visible = screen?.visibleFrame {
             let height = PanelMetrics.windowHeight(forScreenHeight: visible.height)
+            let button = model.statusButton
+            let bounds = button.flatMap { view in
+                view.window?.convertToScreen(view.convert(view.bounds, to: nil))
+            }
+            // A mirrored status item's window may be on the other monitor.
+            // The click location is authoritative for that menu bar.
+            let clicked = NSApp.currentEvent?.type == .leftMouseUp
+            let x: CGFloat
+            if let bounds, bounds.intersects(screen?.frame ?? .zero),
+               !clicked || abs(bounds.midX - pointer.x) <= bounds.width / 2 + 2 {
+                x = bounds.midX
+            } else if !clicked, let bounds, let source = button?.window?.screen, let screen {
+                x = screen.frame.maxX - (source.frame.maxX - bounds.midX)
+            } else {
+                x = pointer.x
+            }
+            model.buttonX = x - visible.minX
             model.panelWidthLimit = visible.width - 32
             model.panelHeightLimit = height - 24
             panel.setFrame(NSRect(x: visible.minX, y: visible.maxY - height - 6,
@@ -134,7 +151,7 @@ final class QuickPanelController {
             .overlayBackground(solid: A11y.reduceTransparency || A11y.increaseContrast,
                                shape: .rect(cornerRadius: 24, style: .continuous))
             .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .modifier(ButtonAlignment(model: model))
         let host = NSHostingView(rootView: content)
         host.sizingOptions = [] // never let SwiftUI resize the window
         host.frame = NSRect(x: 0, y: 0, width: Self.panelWidth, height: height)
@@ -143,4 +160,17 @@ final class QuickPanelController {
         return panel
     }
 
+}
+
+// Align from the actual rendered width without resizing the NSPanel on layout.
+private struct ButtonAlignment: ViewModifier {
+    let model: AppModel
+    func body(content: Content) -> some View {
+        let x = model.buttonX
+        let available = model.panelWidthLimit + 32
+        content.alignmentGuide(.leading) { size in
+            size.width / 2 - SwitcherAnchor.center(buttonX: x, width: size.width, available: available)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
 }

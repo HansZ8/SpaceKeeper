@@ -537,3 +537,11 @@ extension String {
         count > length ? String(prefix(length - 1)) + "…" : self
     }
 }
+
+// Local coordinates inside the transparent panel spanning the visible screen.
+nonisolated enum SwitcherAnchor {
+    static func center(buttonX: CGFloat, width: CGFloat, available: CGFloat) -> CGFloat {
+        let inset = min(available / 2, width / 2 + 10)
+        return min(available - inset, max(inset, buttonX))
+    }
+}
