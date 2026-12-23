@@ -384,6 +384,39 @@ nonisolated enum OverlayTextSize: String, Codable, CaseIterable, Identifiable, S
     }
 }
 
+nonisolated enum BannerPosition: String, Codable, CaseIterable {
+    case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
+
+    var title: String {
+        switch self {
+        case .topLeft: localized("Top left", "左上")
+        case .top: localized("Top", "上方居中")
+        case .topRight: localized("Top right", "右上")
+        case .left: localized("Left", "左侧居中")
+        case .center: localized("Center", "屏幕中央")
+        case .right: localized("Right", "右侧居中")
+        case .bottomLeft: localized("Bottom left", "左下")
+        case .bottom: localized("Bottom", "下方居中")
+        case .bottomRight: localized("Bottom right", "右下")
+        }
+    }
+
+    func rect(in frame: CGRect, fitting size: CGSize) -> CGRect {
+        let width = min(frame.width, size.width), height = min(frame.height, size.height)
+        let x: CGFloat = switch self {
+        case .topLeft, .left, .bottomLeft: frame.minX
+        case .topRight, .right, .bottomRight: frame.maxX - width
+        default: frame.midX - width / 2
+        }
+        let y: CGFloat = switch self {
+        case .topLeft, .top, .topRight: frame.maxY - height
+        case .bottomLeft, .bottom, .bottomRight: frame.minY
+        default: frame.midY - height / 2
+        }
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+}
+
 // Every user setting in one place. AppModel exposes each one as a property
 // (e.g. AppModel.showHUD) so the switches in the panel can change it.
 // The custom `init(from:)` below fills in a default for any setting that
@@ -391,6 +424,8 @@ nonisolated enum OverlayTextSize: String, Codable, CaseIterable, Identifiable, S
 // the user's existing choices.
 nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var showHUD = true
+    var bannerPosition: BannerPosition = .bottom
+    var bannerPoints: Double = 34
     var showNameInMenuBar = true
     var showDesktopLabels = true
     var labelCorner: LabelCorner = .bottomLeft
@@ -402,6 +437,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var panelTextSize: PanelTextSize = .standard
 
     enum CodingKeys: String, CodingKey {
+        case bannerPosition, bannerPoints
         case showHUD, showNameInMenuBar, showDesktopLabels, labelCorner, labelLayer, labelOpacity, notifyPinMoves, openWithModifierTap, overlayTextSize, panelTextSize
     }
 
@@ -420,6 +456,9 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
         notifyPinMoves = try c.decodeIfPresent(Bool.self, forKey: .notifyPinMoves) ?? d.notifyPinMoves
         openWithModifierTap = try c.decodeIfPresent(Bool.self, forKey: .openWithModifierTap) ?? d.openWithModifierTap
         overlayTextSize = try c.decodeIfPresent(OverlayTextSize.self, forKey: .overlayTextSize) ?? d.overlayTextSize
+        bannerPosition = try c.decodeIfPresent(BannerPosition.self, forKey: .bannerPosition) ?? .bottom
+        let points = try c.decodeIfPresent(Double.self, forKey: .bannerPoints) ?? Double(overlayTextSize.hudPoints)
+        bannerPoints = min(72, max(16, points))
         panelTextSize = try c.decodeIfPresent(PanelTextSize.self, forKey: .panelTextSize) ?? d.panelTextSize
     }
 }

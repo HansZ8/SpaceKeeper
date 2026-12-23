@@ -1082,9 +1082,28 @@ private struct SettingsSection: View {
                             }
                         }
 
-                        if model.showDesktopLabels || model.showHUD {
-                            SettingRow(localized("Label and banner size", "标签和提示大小")) {
-                                Picker(localized("Label and banner text size", "标签和提示文字大小"), selection: $model.overlayTextSize) {
+                        if model.showHUD {
+                            SettingRow(localized("Banner position", "切换提示位置")) {
+                                Picker(localized("Banner position", "切换提示位置"), selection: $model.bannerPosition) {
+                                    ForEach(BannerPosition.allCases, id: \.self) { Text($0.title).tag($0) }
+                                }
+                                .fixedSize()
+                            }
+                            SettingRow(localized("Banner size", "切换提示大小")) {
+                                Slider(value: $model.bannerPoints, in: 16...72, step: 2) {
+                                    Text(localized("Banner size", "切换提示大小"))
+                                }
+                                .frame(width: 120 * scale)
+                                Text("\(Int(model.bannerPoints)) pt").monospacedDigit()
+                            }
+                            Button(localized("Preview on all displays", "在所有显示器上预览")) {
+                                model.previewBanners()
+                            }
+                        }
+
+                        if model.showDesktopLabels {
+                            SettingRow(localized("Label size", "桌面标签大小")) {
+                                Picker(localized("Label text size", "桌面标签文字大小"), selection: $model.overlayTextSize) {
                                     ForEach(OverlayTextSize.allCases) { Text($0.title).tag($0) }
                                 }
                                 .fixedSize()

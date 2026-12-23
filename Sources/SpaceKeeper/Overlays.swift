@@ -55,7 +55,7 @@ extension NSPanel {
 // Shows the banner, waits, fades it out, hides it. If you switch again
 // before it disappears, the old timer is cancelled (hideTask) and the
 // banner simply updates.
-/// Briefly shows the Space's name, centred low on the screen, whenever you switch.
+/// Briefly shows the Space's name, on the display that switched, whenever you switch.
 final class HUDController {
     private lazy var panel = NSPanel.overlay(
         level: .statusBar,
@@ -68,19 +68,18 @@ final class HUDController {
         panel.orderOut(nil)
     }
 
-    func show(on screen: NSScreen, title: String, subtitle: String?, textSize: OverlayTextSize = .standard) {
+    func show(on screen: NSScreen, title: String, subtitle: String?, points: CGFloat, position: BannerPosition) {
         let host = NSHostingView(rootView: HUDView(
             title: title,
             subtitle: subtitle,
-            points: textSize.hudPoints,
+            points: points,
+            maxWidth: max(1, screen.visibleFrame.width - 48 - points * 2),
             solid: A11y.reduceTransparency || A11y.increaseContrast
         ))
         let size = host.fittingSize
         panel.contentView = host
 
-        let frame = screen.visibleFrame
-        let origin = NSPoint(x: frame.midX - size.width / 2, y: frame.minY + frame.height * 0.16)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.setFrame(position.rect(in: screen.visibleFrame, fitting: size), display: true)
         panel.alphaValue = 1
         panel.orderFrontRegardless()
 
@@ -109,7 +108,8 @@ final class HUDController {
 struct HUDView: View {
     let title: String
     let subtitle: String?
-    var points: CGFloat = 34
+    let points: CGFloat
+    let maxWidth: CGFloat
     /// Solid background for Reduce Transparency / Increase Contrast.
     var solid = false
 
@@ -124,9 +124,11 @@ struct HUDView: View {
                     .foregroundStyle(solid ? .primary : .secondary)
             }
         }
-        .padding(.horizontal, 40)
-        .padding(.vertical, 20)
-        .overlayBackground(solid: solid, shape: .rect(cornerRadius: 28))
+        .lineLimit(1)
+        .frame(maxWidth: maxWidth)
+        .padding(.horizontal, points)
+        .padding(.vertical, points * 0.5)
+        .overlayBackground(solid: solid, shape: .rect(cornerRadius: min(28, points * 0.8)))
         .padding(24)
         .fixedSize()
         // The same information is announced to VoiceOver by AppModel.

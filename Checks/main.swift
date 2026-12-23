@@ -25,3 +25,23 @@ assert(both.switches(since: initial).map(\.managedID) == [2, 4])
 assert(initial.switches(since: SpaceSnapshot(displays: [a])).isEmpty)
 assert(SpaceSnapshot(displays: [b, a]).switches(since: initial).isEmpty)
 print("Display checks passed")
+
+let frame = CGRect(x: -1920, y: -250, width: 1920, height: 1060)
+let size = CGSize(width: 300, height: 100)
+let rects = BannerPosition.allCases.map { $0.rect(in: frame, fitting: size) }
+assert(rects.count == 9)
+for (index, rect) in rects.enumerated() {
+    assert(frame.contains(rect) && !rects.prefix(index).contains(rect))
+}
+assert(rects[0].minX == frame.minX && rects[0].maxY == frame.maxY)
+assert(rects[4].midX == frame.midX && rects[4].midY == frame.midY)
+assert(BannerPosition.bottomRight.rect(in: frame, fitting: CGSize(width: 3000, height: 2000)) == frame)
+let decoder = JSONDecoder()
+let legacy = Data(#"{"overlayTextSize":"large","showDesktopLabels":false}"#.utf8)
+var preferences = try decoder.decode(AppSettings.self, from: legacy)
+assert(preferences.bannerPoints == 44 && !preferences.showDesktopLabels)
+preferences.bannerPoints = 18
+preferences.bannerPosition = .topRight
+let saved = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
+assert(saved == preferences && saved.overlayTextSize == .large)
+print("Banner layout and migration checks passed")

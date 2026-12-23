@@ -161,11 +161,30 @@ final class AppModel {
         }
         for space in changes {
             A11y.announce("\(displayName(for: space)), \(space.defaultName)")
-            guard settings.showHUD, let screen = SpaceReader.screen(forDisplayID: space.displayID) else { continue }
-            let banner = banners[space.displayID, default: HUDController()]
-            banners[space.displayID] = banner
-            banner.show(on: screen, title: displayName(for: space), subtitle: hudSubtitle(for: space), textSize: settings.overlayTextSize)
+            showBanner(for: space)
         }
+    }
+
+    private func showBanner(for space: SpaceInfo) {
+        guard settings.showHUD, let screen = SpaceReader.screen(forDisplayID: space.displayID) else { return }
+        let banner = banners[space.displayID] ?? HUDController()
+        banners[space.displayID] = banner
+        banner.show(on: screen, title: displayName(for: space), subtitle: hudSubtitle(for: space),
+                    points: settings.bannerPoints, position: settings.bannerPosition)
+    }
+
+    func previewBanners() {
+        for space in snapshot.visibleSpaces { showBanner(for: space) }
+    }
+
+    var bannerPosition: BannerPosition {
+        get { settings.bannerPosition }
+        set { settings.bannerPosition = newValue; Persistence.save(settings) }
+    }
+
+    var bannerPoints: Double {
+        get { settings.bannerPoints }
+        set { settings.bannerPoints = newValue; Persistence.save(settings) }
     }
 
     // --- NAMES ---------------------------------------------------------------
