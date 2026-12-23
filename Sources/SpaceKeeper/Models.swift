@@ -665,10 +665,10 @@ extension ThumbnailSlot {
             let imageCenter = center + (aligned ? 5 : 0)
             y = centered ? imageCenter : center - h / 2 + 12
         }
-        // Lift the thinner cover one point to clear the active Space underline.
+        // Move covers down 3 pt from the previous 1 pt upward offset.
         let coversTitle = compact || !centered
         let height: CGFloat = coversTitle ? 18 : 22
-        let bottom = y + (coversTitle ? 1 : 0) - height / 2
+        let bottom = y - (coversTitle ? 2 : 0) - height / 2
         let width = min(240, pitch - 5)
         let frames = boxes.map { box in
             let half = min(width / 2, box.midX - screen.minX, screen.maxX - box.midX)

@@ -127,6 +127,8 @@ final class MissionLabels {
 // Mission Control owns the strip above visibleFrame. A standard NSPanel can
 // be constrained away from it. Position the actual capsule, not a larger host.
 private final class CaptionPanel: NSPanel {
+    private var lastLayout: (title: String, size: CGSize, cover: Bool)?
+    private var fittedWidth: CGFloat = 0
     private let glass = NSGlassEffectView()
     private let label = NSTextField(labelWithString: "")
 
@@ -158,22 +160,31 @@ private final class CaptionPanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
     func place(_ title: String, in slot: CGRect, scale: CGFloat, cover: Bool) {
-        if label.stringValue != title { label.stringValue = title }
-        // Use the native glass blur without a second opaque backing layer.
-        let radius: CGFloat = cover ? 6 : 8
-        if glass.cornerRadius != radius {
-            glass.cornerRadius = radius
-            glass.layer?.cornerRadius = radius
+        if lastLayout?.title != title || lastLayout?.size != slot.size || lastLayout?.cover != cover {
+            lastLayout = (title, slot.size, cover)
+            label.stringValue = title
+            // Approximate the system selection's 5 pt corner on a 24 pt row.
+            glass.cornerRadius = slot.height * 5 / 24
+            let preferred: CGFloat = cover ? 11.5 : 13
+            let minimum: CGFloat = cover ? 10 : 11
+            // The cell includes its own insets. Stop shrinking at the
+            // legibility floor and let AppKit truncate the remaining text.
+            for points in stride(from: preferred, through: minimum, by: -0.5) {
+                label.font = .systemFont(ofSize: points, weight: .semibold)
+                let size = label.intrinsicContentSize
+                if size.width + 4 <= slot.width && size.height <= slot.height - 2 { break }
+            }
+            let natural = ceil(label.intrinsicContentSize.width)
+            let padding: CGFloat = cover ? 6 : 10
+            fittedWidth = min(slot.width, max(cover ? 44 : 0, natural + padding))
         }
-        let font = NSFont.systemFont(ofSize: cover ? 11 : 12, weight: .semibold)
-        if label.font != font { label.font = font }
         let natural = label.intrinsicContentSize
-        let width = min(slot.width, max(cover ? 56 : 0, ceil(natural.width) + 18))
+        let width = fittedWidth
         func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
         let target = CGRect(x: snap(slot.midX - width / 2), y: snap(slot.minY), width: width, height: slot.height)
         if frame != target { setFrame(target, display: true) }
-        label.frame = CGRect(x: 5, y: snap((slot.height - natural.height) / 2),
-                             width: width - 10, height: natural.height)
+        label.frame = CGRect(x: 2, y: snap((slot.height - natural.height) / 2),
+                             width: width - 4, height: natural.height)
         if !isVisible { orderFrontRegardless() }
     }
 }
