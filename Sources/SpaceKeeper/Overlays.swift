@@ -63,7 +63,12 @@ final class HUDController {
     )
     private var hideTask: Task<Void, Never>?
 
-    func show(title: String, subtitle: String?, textSize: OverlayTextSize = .standard) {
+    func dismiss() {
+        hideTask?.cancel()
+        panel.orderOut(nil)
+    }
+
+    func show(on screen: NSScreen, title: String, subtitle: String?, textSize: OverlayTextSize = .standard) {
         let host = NSHostingView(rootView: HUDView(
             title: title,
             subtitle: subtitle,
@@ -72,11 +77,6 @@ final class HUDController {
         ))
         let size = host.fittingSize
         panel.contentView = host
-
-        let mouse = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
-            ?? NSScreen.main ?? NSScreen.screens.first
-        else { return }
 
         let frame = screen.visibleFrame
         let origin = NSPoint(x: frame.midX - size.width / 2, y: frame.minY + frame.height * 0.16)

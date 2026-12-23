@@ -44,17 +44,17 @@ final class StatusItemController: NSObject {
         let hasAlert = !model.pinAlerts.isEmpty
         button.image = hasAlert ? Self.warningIcon : Self.normalIcon
 
-        if model.showNameInMenuBar, let space = model.currentSpace {
-            button.title = " " + model.displayName(for: space).truncated(to: 24)
-        } else {
-            button.title = ""
-        }
-
-        var spoken = "SpaceKeeper"
-        if let space = model.currentSpace { spoken += ", current Space: \(model.displayName(for: space))" }
+        // macOS mirrors one NSStatusItem across menu bars. Keep the summary
+        // independent of pointer focus and expose unabridged names on hover.
+        let visible = model.snapshot.visibleSpaces
+        let names = visible.map { model.displayName(for: $0) }
+        let summary = names.map { $0.truncated(to: max(5, 24 / max(1, names.count))) }.joined(separator: " | ")
+        button.title = model.showNameInMenuBar && !summary.isEmpty ? " " + summary : ""
+        let details = visible.map { "\($0.displayName) · \(model.displayName(for: $0))" }
+        var spoken = (["SpaceKeeper"] + details).joined(separator: ", ")
         if hasAlert { spoken += localized(", warning: pinned order changed", "，注意：固定顺序已改变") }
         button.setAccessibilityLabel(spoken)
-        button.toolTip = localized("SpaceKeeper — click to show your desktops (double-tap Control)", "SpaceKeeper — 单击或双击 Control 查看桌面")
+        button.toolTip = details.isEmpty ? localized("SpaceKeeper — click to show your desktops (double-tap Control)", "SpaceKeeper — 单击或双击 Control 查看桌面") : details.joined(separator: "\n")
     }
 
     /// Re-runs update() whenever any AppModel value it reads changes.

@@ -346,10 +346,13 @@ private struct CurrentSpaceHeader: View {
                 Text(localized("Current Space", "当前空间"))
                     .skFont(.caption)
                     .foregroundStyle(Color.skSecondary)
-                Text(model.currentSpace.map { model.displayName(for: $0) } ?? localized("Unknown", "未知"))
-                    .skFont(.title)
-                    .lineLimit(1)
-                if let space = model.currentSpace {
+                if model.snapshot.visibleSpaces.isEmpty {
+                    Text(localized("Unknown", "未知"))
+                }
+                ForEach(model.snapshot.visibleSpaces) { space in
+                    Text(model.displayName(for: space))
+                        .skFont(.title)
+                        .lineLimit(1)
                     Text("\(space.defaultName) · \(space.displayName)")
                         .skFont(.caption)
                         .foregroundStyle(Color.skSecondary)

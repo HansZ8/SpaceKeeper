@@ -84,6 +84,21 @@ nonisolated struct SpaceSnapshot: Hashable, Sendable {
     static let empty = SpaceSnapshot()
 
     var allSpaces: [SpaceInfo] { displays.flatMap(\.spaces) }
+    // Moving focus between displays only changes activeSpaceID.
+    var visibleSpaces: [SpaceInfo] { displays.compactMap(\.currentSpace) }
+
+    func isVisible(_ space: SpaceInfo) -> Bool {
+        display(withID: space.displayID)?.currentSpace?.key == space.key
+    }
+
+    func switches(since old: Self) -> [SpaceInfo] {
+        displays.compactMap { display in
+            guard let before = old.display(withID: display.id)?.currentSpace,
+                  let after = display.currentSpace, before.key != after.key else { return nil }
+            return after
+        }
+    }
+
     var activeSpace: SpaceInfo? { allSpaces.first { $0.managedID == activeSpaceID } }
     func space(withKey key: String) -> SpaceInfo? { allSpaces.first { $0.key == key } }
     func display(withID id: String) -> DisplaySpaces? { displays.first { $0.id == id } }

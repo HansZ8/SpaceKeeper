@@ -56,7 +56,7 @@ final class AppModel {
     private(set) var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
     var statusMessage: String?
 
-    @ObservationIgnored private let hud = HUDController()
+    @ObservationIgnored private var banners: [String: HUDController] = [:]
     @ObservationIgnored private let labels = DesktopLabelManager()
     @ObservationIgnored private let openHotKey = GlobalHotKey()
     @ObservationIgnored private let doubleTap = DoubleTapControl()
@@ -151,17 +151,20 @@ final class AppModel {
         let new = SpaceReader.snapshot()
         guard force || new != snapshot else { return }
 
-        let previousActive = snapshot.activeSpaceID
+        let changes = new.switches(since: snapshot)
         snapshot = new
         evaluatePins()
         syncLabels()
 
-        if previousActive != 0, previousActive != new.activeSpaceID, let space = new.activeSpace {
-            A11y.announce("\(displayName(for: space)), \(space.defaultName)")
+        for id in Array(banners.keys) where new.display(withID: id) == nil {
+            banners.removeValue(forKey: id)?.dismiss()
         }
-        if previousActive != 0, previousActive != new.activeSpaceID,
-           settings.showHUD, let space = new.activeSpace {
-            hud.show(title: displayName(for: space), subtitle: hudSubtitle(for: space), textSize: settings.overlayTextSize)
+        for space in changes {
+            A11y.announce("\(displayName(for: space)), \(space.defaultName)")
+            guard settings.showHUD, let screen = SpaceReader.screen(forDisplayID: space.displayID) else { continue }
+            let banner = banners[space.displayID, default: HUDController()]
+            banners[space.displayID] = banner
+            banner.show(on: screen, title: displayName(for: space), subtitle: hudSubtitle(for: space), textSize: settings.overlayTextSize)
         }
     }
 
@@ -412,7 +415,7 @@ final class AppModel {
             lastSwitchReport = "\(space.defaultName) clicked: ignored (no shortcut number and not full screen)"
             return
         }
-        guard space.managedID != snapshot.activeSpaceID else {
+        guard !snapshot.isVisible(space) else {
             lastSwitchReport = "\(space.defaultName) clicked: ignored (already there)"
             return
         }
@@ -655,13 +658,13 @@ final class AppModel {
 
     /// Switches by opening Mission Control and pressing the desktop's thumbnail
     /// (MissionControl.switchToDesktop). Returns true if the desktop changed.
-    private func switchViaMissionControl(_ space: SpaceInfo, startingSpace: UInt64) async -> Bool {
+    private func switchViaMissionControl(_ space: SpaceInfo) async -> Bool {
         guard let displayIndex = snapshot.displays.firstIndex(where: { $0.id == space.displayID }) else { return false }
         _ = await MissionControl.switchToDesktop(spaceKey: space.key, displayID: space.displayID,
                                                  displayIndex: displayIndex, displayCount: snapshot.displays.count)
         try? await Task.sleep(for: .milliseconds(700)) // Mission Control's closing animation
         refresh()
-        return snapshot.activeSpaceID != startingSpace
+        return snapshot.isVisible(space)
     }
 
     /// Apps known to turn macOS's desktop shortcuts off while they're in
@@ -693,11 +696,11 @@ final class AppModel {
     }
 
     /// Waits up to ~1.5 s for macOS to finish sliding to the given Space.
-    private func waitUntilActive(_ spaceID: UInt64) async -> Bool {
+    private func waitUntilActive(_ space: SpaceInfo) async -> Bool {
         for _ in 0..<6 {
             try? await Task.sleep(for: .milliseconds(250))
             refresh()
-            if snapshot.activeSpaceID == spaceID { return true }
+            if snapshot.isVisible(space) { return true }
         }
         return false
     }
@@ -710,7 +713,6 @@ final class AppModel {
     /// desktops you have.
     private func switchToFullScreen(_ space: SpaceInfo) {
         if !SpaceSwitcher.isTrusted { SpaceSwitcher.requestTrust() }
-        let startingSpace = snapshot.activeSpaceID
         let name = displayName(for: space)
         let label = space.defaultName
         lastSwitchReport = "\(label): started"
@@ -724,13 +726,13 @@ final class AppModel {
                 self.note(&steps, label, "found \(owner.appName) (\(owner.windowIDs.count) window\(owner.windowIDs.count == 1 ? "" : "s"))")
                 // 1. Bring that exact window to the front (as window switchers do).
                 let result = FullScreenSwitcher.focusWindow(owner)
-                if result == 0 { done = await self.waitUntilActive(space.managedID) }
+                if result == 0 { done = await self.waitUntilActive(space) }
                 self.note(&steps, label, result == 0 ? (done ? "focused its window" : "focused its window, but macOS stayed put")
                                  : "couldn't focus its window (step \(result))")
                 // 2. Ask the app itself to come to the front.
                 if !done {
                     let raised = FullScreenSwitcher.bringForward(owner)
-                    done = await self.waitUntilActive(space.managedID)
+                    done = await self.waitUntilActive(space)
                     self.note(&steps, label, (done ? "activated the app" : "activated the app, but macOS stayed put")
                          + (raised ? "" : " (window not raised)"))
                 }
@@ -740,8 +742,8 @@ final class AppModel {
 
             // 3. Last resort: press its thumbnail in Mission Control.
             if !done {
-                let moved = await self.switchViaMissionControl(space, startingSpace: startingSpace)
-                done = moved && self.snapshot.activeSpaceID == space.managedID
+                let moved = await self.switchViaMissionControl(space)
+                done = moved
                 self.note(&steps, label, done ? "switched via Mission Control"
                           : "Mission Control didn't switch either (\(MissionControl.lastThumbnailReport))")
             }
@@ -755,7 +757,6 @@ final class AppModel {
         if space.kind == .fullScreen { switchToFullScreen(space); return }
         guard let number = space.desktopNumber else { return }
         if !SpaceSwitcher.isTrusted { SpaceSwitcher.requestTrust() }
-        let startingSpace = snapshot.activeSpaceID
         Task { [weak self] in
             // Give the menu bar panel a moment to close first.
             try? await Task.sleep(for: .milliseconds(200))
@@ -780,7 +781,7 @@ final class AppModel {
             try? await Task.sleep(for: .milliseconds(60)) // let the window server route keys to it
             guard catcher.isHolding else {
                 catcher.release()
-                let moved = await self.switchViaMissionControl(space, startingSpace: startingSpace)
+                let moved = await self.switchViaMissionControl(space)
                 self.lastSwitchReport = "Desktop \(number): couldn't hold the keyboard safely, so didn't press keys → "
                     + (moved ? "switched via Mission Control" : "Mission Control didn't switch either")
                 self.statusMessage = moved ? nil : localized("SpaceKeeper couldn't switch to Desktop \(number). Try again.", "无法切换到桌面 \(number)，请重试。")
@@ -791,7 +792,7 @@ final class AppModel {
             case .failure(let error):
                 catcher.release()
                 // No usable shortcut (off, or beyond Desktop 16): go via Mission Control.
-                let moved = await self.switchViaMissionControl(space, startingSpace: startingSpace)
+                let moved = await self.switchViaMissionControl(space)
                 self.lastSwitchReport = "Desktop \(number): no shortcut (\(error.message)) → "
                     + (moved ? "switched via Mission Control" : "Mission Control didn't switch either")
                 self.statusMessage = moved ? nil : error.message
@@ -803,7 +804,7 @@ final class AppModel {
                 // The switch animation takes about half a second.
                 try? await Task.sleep(for: .milliseconds(750))
                 self.refresh()
-                var moved = self.snapshot.activeSpaceID != startingSpace
+                var moved = self.snapshot.isVisible(space)
                 var retried = false
                 if !moved && mayRetry {
                     retried = true
@@ -816,7 +817,7 @@ final class AppModel {
                         catcher.release()
                         try? await Task.sleep(for: .milliseconds(750))
                         self.refresh()
-                        moved = self.snapshot.activeSpaceID != startingSpace
+                        moved = self.snapshot.isVisible(space)
                     } else {
                         catcher.release()
                     }
@@ -826,7 +827,7 @@ final class AppModel {
                 var viaMissionControl = false
                 if !moved {
                     viaMissionControl = true
-                    moved = await self.switchViaMissionControl(space, startingSpace: startingSpace)
+                    moved = await self.switchViaMissionControl(space)
                 }
                 let outcome = viaMissionControl
                     ? (moved ? "macOS ignored the shortcut, so switched via Mission Control" : "Mission Control didn't switch either")

@@ -39,7 +39,7 @@ enum SpaceReader {
             let displayID = rawDisplay["Display Identifier"] as? String ?? "Main"
             let displayName = name(forDisplayID: displayID)
             let current = rawDisplay["Current Space"] as? [String: Any]
-            let currentID = number(current?["ManagedSpaceID"]) ?? 0
+            let currentID = number(current?["ManagedSpaceID"]) ?? number(current?["id64"]) ?? 0
 
             var desktopIndex = 0
             var fullScreenIndex = 0
@@ -91,7 +91,7 @@ enum SpaceReader {
     // AppKit object that knows the screen's size and position.
     static func screen(forDisplayID id: String) -> NSScreen? {
         if id == "Main" { return NSScreen.screens.first }
-        return NSScreen.screens.first { uuid(of: $0) == id }
+        return NSScreen.screens.first { uuid(of: $0)?.caseInsensitiveCompare(id) == .orderedSame }
     }
 
     static func uuid(of screen: NSScreen) -> String? {
@@ -102,9 +102,9 @@ enum SpaceReader {
 
     private static func name(forDisplayID id: String) -> String {
         if id == "Main" {
-            return NSScreen.screens.count > 1 ? "All Displays" : (NSScreen.screens.first?.localizedName ?? "Display")
+            return NSScreen.screens.count > 1 ? localized("All Displays", "所有显示器") : (NSScreen.screens.first?.localizedName ?? localized("Display", "显示器"))
         }
-        return screen(forDisplayID: id)?.localizedName ?? "Display"
+        return screen(forDisplayID: id)?.localizedName ?? localized("Display", "显示器")
     }
 
     /// For Diagnostics: the raw kind of every Space, in Mission Control's
