@@ -80,24 +80,28 @@ final class HUDController {
         panel.contentView = host
 
         panel.setFrame(position.rect(in: screen.visibleFrame, fitting: size), display: true)
-        panel.alphaValue = 1
-        panel.orderFrontRegardless()
-
         hideTask?.cancel()
-        hideTask = Task { [weak self] in
-            // Stay a little longer for people using VoiceOver or Reduce Motion.
-            let seconds = (A11y.voiceOverRunning || A11y.reduceMotion) ? 2.0 : 1.2
-            try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled, let panel = self?.panel else { return }
-            if !A11y.reduceMotion {
-                // The SDK's async overload waits for the fade to finish.
-                await NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.35
-                    panel.animator().alphaValue = 0
-                }
-            }
+        if !panel.isVisible { panel.alphaValue = 0 }
+        panel.orderFrontRegardless()
+        hideTask = Task { [weak panel] in
+            guard let panel else { return }
+            await panel.fade(to: 1, duration: 0.18)
             guard !Task.isCancelled else { return }
-            panel.orderOut(nil)
+            try? await Task.sleep(for: .seconds(A11y.voiceOverRunning || A11y.reduceMotion ? 2.0 : 1.2))
+            guard !Task.isCancelled else { return }
+            await panel.fade(to: 0, duration: 0.32)
+            if !Task.isCancelled { panel.orderOut(nil) }
+        }
+    }
+}
+
+private extension NSPanel {
+    func fade(to target: CGFloat, duration: Double) async {
+        guard !Task.isCancelled else { return }
+        await NSAnimationContext.runAnimationGroup { context in
+            context.duration = A11y.reduceMotion ? 0.12 : duration
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animator().alphaValue = target
         }
     }
 }
@@ -168,7 +172,8 @@ final class DesktopLabelManager {
 
     func highlight(_ key: String) -> Bool {
         guard let panel = panels[key], let pulse = pulses[key] else { return false }
-        pulse.start(panel)
+        guard let host = panel.contentView as? NSHostingView<DesktopLabelView> else { return false }
+        pulse.start(frame: panel.frame, label: host.rootView)
         return true
     }
 
@@ -196,6 +201,7 @@ final class DesktopLabelManager {
         // Refresh existing labels (name, corner, layer, opacity).
         for (key, panel) in panels {
             if let space = live[key] {
+                if !snapshot.isVisible(space) { pulses[key]?.cancel() }
                 configure(panel, for: space, settings: settings, name: name(space))
             }
         }
@@ -226,12 +232,11 @@ final class DesktopLabelManager {
         let pulse = pulses[space.key] ?? LabelPulse()
         pulses[space.key] = pulse
         if !settings.usesLabelCue { pulse.cancel() }
-        pulse.normalLevel = switch settings.labelLayer {
+        panel.level = switch settings.labelLayer {
         case .desktop: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         case .floating: .floating
         }
 
-        panel.level = pulse.raised ? .popUpMenu : pulse.normalLevel
         let host = NSHostingView(rootView: DesktopLabelView(
             pulse: pulse,
             corner: settings.labelCorner,
@@ -243,7 +248,14 @@ final class DesktopLabelManager {
             solid: A11y.reduceTransparency || A11y.increaseContrast
         ))
         let size = host.fittingSize
-        panel.contentView = host
+        if let previous = panel.contentView as? NSHostingView<DesktopLabelView> {
+            if previous.rootView.name != name || previous.rootView.corner != settings.labelCorner {
+                pulse.cancel()
+            }
+            previous.rootView = host.rootView
+        } else {
+            panel.contentView = host
+        }
 
         let frame = screen.visibleFrame
         let x = settings.labelCorner.isLeft ? frame.minX : frame.maxX - size.width
@@ -252,34 +264,48 @@ final class DesktopLabelManager {
     }
 }
 
-// One cancellable animation per Space. The existing non-activating panel
-// stays on its desktop and returns to the latest configured window level.
+// A window level cannot animate. Leave the real label at its original depth
+// and crossfade a temporary, pixel-aligned copy. An occluding window stays
+// between the two, so a covered label fades back into the foreground app.
 @Observable final class LabelPulse {
     var active = false
-    var raised = false
-    var normalLevel: NSWindow.Level = .floating
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var overlay: NSPanel?
 
     func cancel() {
         task?.cancel()
         active = false
-        raised = false
+        overlay?.orderOut(nil)
+        overlay?.contentView = nil
+        overlay = nil
     }
 
-    func start(_ panel: NSPanel) {
-        task?.cancel()
-        raised = true
-        panel.level = .popUpMenu
+    func start(frame: CGRect, label: DesktopLabelView) {
+        cancel()
+        let panel = NSPanel.overlay(level: .popUpMenu, behavior: [.stationary, .ignoresCycle, .fullScreenNone])
+        overlay = panel
+        var copy = label
+        copy.foregroundCopy = true
+        let host = NSHostingView(rootView: copy)
+        host.sizingOptions = []
+        panel.contentView = host
+        panel.setFrame(frame, display: true)
+        panel.alphaValue = 0
         panel.orderFrontRegardless()
-        active = true
+        host.layoutSubtreeIfNeeded()
         task = Task { [weak self, weak panel] in
+            guard let panel else { return }
             do {
+                // Commit the unscaled first frame before changing SwiftUI state.
+                try await Task.sleep(for: .milliseconds(32))
+                self?.active = true
+                await panel.fade(to: 1, duration: 0.22)
+                try Task.checkCancellation()
                 try await Task.sleep(for: .seconds(A11y.reduceMotion || A11y.voiceOverRunning ? 2 : 1.2))
                 self?.active = false
-                try await Task.sleep(for: .milliseconds(300))
-                guard let self else { return }
-                panel?.level = self.normalLevel
-                self.raised = false
+                await panel.fade(to: 0, duration: 0.32)
+                try Task.checkCancellation()
+                self?.cancel()
             } catch { return }
         }
     }
@@ -287,6 +313,8 @@ final class DesktopLabelManager {
 
 struct DesktopLabelView: View {
     let pulse: LabelPulse
+    var foregroundCopy = false
+    private var highlighted: Bool { foregroundCopy && pulse.active }
     let corner: LabelCorner
     let maxWidth: CGFloat
     let name: String
@@ -304,11 +332,11 @@ struct DesktopLabelView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .overlayBackground(solid: solid, shape: .capsule)
-            .overlay(Capsule().strokeBorder(Color.accentColor, lineWidth: pulse.active ? 2 : 0))
-            .shadow(color: Color.accentColor.opacity(pulse.active ? 0.42 : 0), radius: 8)
-            .opacity(pulse.active ? 1 : opacity)
-            .scaleEffect(pulse.active && !reduceMotion ? 1.18 : 1, anchor: anchor)
-            .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: pulse.active)
+            .overlay(Capsule().strokeBorder(Color.accentColor, lineWidth: highlighted ? 2 : 0))
+            .shadow(color: Color.accentColor.opacity(highlighted ? 0.42 : 0), radius: 8)
+            .opacity(foregroundCopy ? 1 : (pulse.active ? 0 : opacity))
+            .scaleEffect(highlighted && !reduceMotion ? 1.18 : 1, anchor: anchor)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: pulse.active)
             .fixedSize()
             // Reserve growth space inward, keeping the chosen corner stationary.
             .padding(corner.isLeft ? .trailing : .leading, min(maxWidth + 32, (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: points, weight: .semibold)]).width + 40) * 0.24)
