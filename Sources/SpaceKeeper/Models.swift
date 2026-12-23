@@ -455,6 +455,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     }
 
     var missionNames = false
+    var missionCentered = false
     var highlightLabel = false
     var usesLabelCue: Bool { showHUD && highlightLabel && showDesktopLabels }
     var bannerPosition: BannerPosition = .bottom
@@ -470,7 +471,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var panelTextSize: PanelTextSize = .standard
 
     enum CodingKeys: String, CodingKey {
-        case displayOrder, bannerPosition, bannerPoints, highlightLabel, currentDisplayOnly, missionNames
+        case displayOrder, bannerPosition, bannerPoints, highlightLabel, currentDisplayOnly, missionNames, missionCentered
         case showHUD, showNameInMenuBar, showDesktopLabels, labelCorner, labelLayer, labelOpacity, notifyPinMoves, openWithModifierTap, overlayTextSize, panelTextSize
     }
 
@@ -483,6 +484,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
         currentDisplayOnly = try c.decodeIfPresent(Bool.self, forKey: .currentDisplayOnly) ?? false
         displayOrder = try c.decodeIfPresent([String].self, forKey: .displayOrder) ?? []
         missionNames = try c.decodeIfPresent(Bool.self, forKey: .missionNames) ?? false
+        missionCentered = try c.decodeIfPresent(Bool.self, forKey: .missionCentered) ?? false
         highlightLabel = try c.decodeIfPresent(Bool.self, forKey: .highlightLabel) ?? false
         showHUD = try c.decodeIfPresent(Bool.self, forKey: .showHUD) ?? d.showHUD
         showNameInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showNameInMenuBar) ?? d.showNameInMenuBar
@@ -629,8 +631,20 @@ extension ThumbnailSlot {
         return raw.offsetBy(dx: -raw.width / 2, dy: -raw.height / 2)
     }
 
-    static func captionFrames(_ slots: [Self], screen: CGRect, primaryTop: CGFloat) -> [CGRect]? {
-        let boxes = slots.map { $0.appKitFrame(primaryTop: primaryTop) }
+    static func captionFrames(_ slots: [Self], screen: CGRect, primaryTop: CGFloat,
+                              previews: [CGRect] = [], centered: Bool = false) -> [CGRect]? {
+        var boxes = slots.map { $0.appKitFrame(primaryTop: primaryTop) }
+        // AX centres include padding. Match the actual WindowManager tiles
+        // one-to-one, ignoring unrelated windows and incomplete animations.
+        let tiles = previews.filter { screen.contains(CGPoint(x: $0.midX, y: primaryTop - $0.midY)) }
+            .sorted { $0.midX < $1.midX }
+        let aligned = !tiles.isEmpty && tiles.count == slots.count && zip(tiles, slots).allSatisfy {
+            abs($0.midX - $1.frame.midX) < 8 && abs($0.midY - $1.frame.midY) < 8 &&
+            abs($0.width - $1.frame.width) < 4 && abs($0.height - $1.frame.height) < 4
+        }
+        if aligned {
+            boxes = tiles.map { ThumbnailSlot(frame: $0, number: nil).appKitFrame(primaryTop: primaryTop) }
+        }
         guard !boxes.isEmpty, boxes.allSatisfy({ $0.width > 0 && $0.height > 0 }) else { return nil }
         let h = boxes.map(\.height).sorted()[boxes.count / 2]
         let center = boxes.map(\.midY).sorted()[boxes.count / 2]
@@ -642,12 +656,14 @@ extension ThumbnailSlot {
         // Only the topmost text row is a collapsed strip.
         let compact = h < 44 && top - center <= 64
         let y: CGFloat
-        if compact {
-            y = center - h / 2 - 15
+        if compact || (!centered && h < 44) {
+            y = center
         } else if h < 44 {
             y = center + min(60, (top - center) * 0.5)
         } else {
-            y = center
+            // The tile includes the system caption below the image.
+            let imageCenter = center + (aligned ? 5 : 0)
+            y = centered ? imageCenter : center - h / 2 + 12
         }
         let width = min(240, pitch - 5)
         let frames = boxes.map { box in

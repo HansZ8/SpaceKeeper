@@ -74,14 +74,14 @@ print("Switcher anchor checks passed")
 
 let left = CGRect(x: -1920, y: -250, width: 1920, height: 1060)
 let slot = ThumbnailSlot(frame: CGRect(x: -1160, y: 300, width: 160, height: 90), number: 1)
-let badge = ThumbnailSlot.captionFrames([slot], screen: left, primaryTop: 1080)?.first
+let badge = ThumbnailSlot.captionFrames([slot], screen: left, primaryTop: 1080, centered: true)?.first
 assert(badge?.midX == -1080 && badge?.midY == 735)
 assert(ThumbnailSlot.captionFrames([slot], screen: CGRect(x: 0, y: 0, width: 1920, height: 1080), primaryTop: 1080) == nil)
 let collapsed = ThumbnailSlot(frame: CGRect(x: -1160, y: 300, width: 160, height: 22), number: 1)
-assert(ThumbnailSlot.captionFrames([collapsed], screen: left, primaryTop: 1080)?.first?.maxY == 754)
+assert(ThumbnailSlot.captionFrames([collapsed], screen: left, primaryTop: 1080, centered: true)?.first?.maxY == 780)
 let above = CGRect(x: 0, y: 1080, width: 1440, height: 900)
 let upper = ThumbnailSlot(frame: CGRect(x: 300, y: -880, width: 120, height: 80), number: 2)
-assert(ThumbnailSlot.captionFrames([upper], screen: above, primaryTop: 1080)?.first?.midY == 1920)
+assert(ThumbnailSlot.captionFrames([upper], screen: above, primaryTop: 1080, centered: true)?.first?.midY == 1920)
 assert(!restored.missionNames)
 preferences.missionNames = true
 let optedIn = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
@@ -116,15 +116,15 @@ let expanded = [0,1,2].map { i in
     return ThumbnailSlot(frame: i == 1 ? box.insetBy(dx: -4, dy: -4).offsetBy(dx: 0, dy: 2) : box, number: i+3)
 }
 let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
-let positions = ThumbnailSlot.captionFrames(expanded, screen: primary, primaryTop: 900)!
+let positions = ThumbnailSlot.captionFrames(expanded, screen: primary, primaryTop: 900, centered: true)!
 assert(positions.map(\.midX) == [88,280,472])
 assert(Set(positions.map(\.midY)) == [850])
 let narrow = (0..<3).map { i in
     ThumbnailSlot(frame: CGRect(x: 16 + i * 62, y: 9, width: 32, height: 22), number: i+3)
 }
-let folded = ThumbnailSlot.captionFrames(narrow, screen: primary, primaryTop: 900)!
+let folded = ThumbnailSlot.captionFrames(narrow, screen: primary, primaryTop: 900, centered: true)!
 assert(folded.map(\.midX) == [32,94,156])
-assert(folded.allSatisfy { $0.maxY < 869 })
+assert(folded.allSatisfy { $0.midY == 880 })
 assert(zip(folded,folded.dropFirst()).allSatisfy { $0.maxX < $1.minX })
 let legend = ThumbnailSlot.legend(count: 3, screen: left, safeTop: 32)
 assert(legend.count == 3 && legend[1].midX == left.midX && legend.allSatisfy { left.contains($0) })
@@ -145,8 +145,22 @@ for compact in [true, false] {
         return ThumbnailSlot(frame: ThumbnailSlot.windowManagerFrame(raw, list: list), number: nil)
     }
     let screen = CGRect(x: -196, y: 982, width: 2048, height: 1152)
-    let frames = ThumbnailSlot.captionFrames(items, screen: screen, primaryTop: 982)!
+    let frames = ThumbnailSlot.captionFrames(items, screen: screen, primaryTop: 982, centered: true)!
     assert(frames.map(\.midX) == xs)
-    assert(frames.allSatisfy { $0.midY == (compact ? 2088 : 2056.5) })
+    assert(frames.allSatisfy { $0.midY == (compact ? 2114 : 2056.5) })
 }
 print("WindowManager visibility and dual-screen geometry passed")
+assert(!restored.missionCentered)
+preferences.missionCentered = true
+let centeredSettings = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
+assert(centeredSettings.missionCentered)
+let builtIn = CGRect(x: 0, y: 0, width: 1512, height: 982)
+let axItems = [670.5,841.0].map { x in
+    ThumbnailSlot(frame: CGRect(x: x - 84.287, y: 31, width: 168.574, height: 129), number: nil)
+}
+let tiles = [754,584].map { CGRect(x: $0, y: 31, width: 170, height: 129) }
+let covered = ThumbnailSlot.captionFrames(axItems, screen: builtIn, primaryTop: 982, previews: tiles)!
+let middle = ThumbnailSlot.captionFrames(axItems, screen: builtIn, primaryTop: 982, previews: tiles, centered: true)!
+assert(covered.map(\.midX) == [669,839] && covered.allSatisfy { $0.midY == 834 })
+assert(middle.map(\.midX) == [669,839] && middle.allSatisfy { $0.midY == 891.5 })
+print("System title coverage, window alignment and preference checks passed")

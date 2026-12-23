@@ -90,6 +90,10 @@ final class AppModel {
 
     @ObservationIgnored private let missionLabels = MissionLabels()
     var missionStatus = ""
+    var missionCentered: Bool {
+        get { settings.missionCentered }
+        set { settings.missionCentered = newValue; Persistence.save(settings) }
+    }
     var missionNames: Bool {
         get { settings.missionNames }
         set {

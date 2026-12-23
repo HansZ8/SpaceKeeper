@@ -825,6 +825,10 @@ struct AppearanceSettings: View {
                 }
                 Toggle(localized("Names on Mission Control thumbnails (experimental)", "调度中心缩略图显示名称（实验性）"), isOn: $model.missionNames)
                 if model.missionNames {
+                    Picker(localized("When expanded", "展开时"), selection: $model.missionCentered) {
+                        Text(localized("Cover system title", "覆盖系统标题")).tag(false)
+                        Text(localized("Thumbnail center", "缩略图中央")).tag(true)
+                    }.pickerStyle(.segmented)
                     if model.accessibilityTrusted {
                         Text(model.missionStatus).font(.callout).foregroundStyle(.secondary)
                     } else {
