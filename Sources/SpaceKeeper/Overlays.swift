@@ -361,6 +361,12 @@ extension DesktopLabelManager {
         guard let lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
               let symbol = dlsym(lib, "SLSMoveWindowsToManagedSpace") else { return }
         let move = unsafeBitCast(symbol, to: Move.self)
+        let back = CommandLine.arguments.contains("--back")
+        func input() -> [UInt32] {
+            let types: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
+            return types.map { CGEventSource.counterForEventType(.hidSystemState, eventType: $0) }
+        }
+        let baseline = input()
         let initial = SpaceReader.snapshot()
         let desktops = initial.allSpaces.filter { $0.kind == .desktop }
         let cid = CGSMainConnectionID()
@@ -373,7 +379,10 @@ extension DesktopLabelManager {
                 return spaces == [NSNumber(value: space.managedID)]
             }
         }
-        defer { removeAll() }
+        defer {
+            removeAll()
+            print("end", SpaceReader.snapshot().visibleSpaces.map(\.managedID), "clean", baseline == input())
+        }
         for space in desktops {
             let panel = ProbePanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
             panel.isOpaque = false
@@ -384,7 +393,7 @@ extension DesktopLabelManager {
             panel.isReleasedWhenClosed = false
             panel.titleVisibility = .hidden
             panel.titlebarAppearsTransparent = true
-            panel.collectionBehavior = [.stationary, .ignoresCycle, .fullScreenNone]
+            panel.collectionBehavior = back ? [] : [.stationary, .ignoresCycle, .fullScreenNone]
             configure(panel, for: space, settings: AppSettings(), name: "Test \(space.managedID)")
             panel.level = .normal
             panel.orderFrontRegardless()
@@ -392,7 +401,10 @@ extension DesktopLabelManager {
             if !initial.isVisible(space) { move(cid, ids(panel), space.managedID) }
         }
         try? await Task.sleep(for: .milliseconds(600))
-        for panel in panels.values { panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1) }
+        for panel in panels.values {
+            if back { panel.orderBack(nil) }
+            else { panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1) }
+        }
         try? await Task.sleep(for: .milliseconds(200))
         print("labels", panels.count, "bound", bound(), "start", initial.visibleSpaces.map(\.managedID))
         guard bound() else { return }
@@ -406,6 +418,7 @@ extension DesktopLabelManager {
                 for target in [other, start] {
                     if SpaceReader.snapshot().isVisible(target) { continue }
                     guard let panel = panels[target.key] as? ProbePanel, bound() else { print("lost binding"); return }
+                    guard baseline == input() else { print("input changed, stopped"); return }
                     NSApp.deactivate()
                     try? await Task.sleep(for: .milliseconds(200))
                     panel.focusing = true
@@ -418,11 +431,13 @@ extension DesktopLabelManager {
                     let reached = SpaceReader.snapshot().isVisible(target)
                     let handedOff = reached && handOff(target.managedID)
                     panel.focusing = false
-                    panel.collectionBehavior = [.stationary, .ignoresCycle, .fullScreenNone]
+                    panel.collectionBehavior = back ? [] : [.stationary, .ignoresCycle, .fullScreenNone]
                     panel.level = level
+                    if back { panel.orderBack(nil) }
                     try? await Task.sleep(for: .milliseconds(800))
                     let now = SpaceReader.snapshot()
-                    if !bound() {
+                    let original = bound()
+                    if !original {
                         for space in desktops {
                             guard let item = panels[space.key] else { continue }
                             let old = item.level
@@ -433,14 +448,32 @@ extension DesktopLabelManager {
                         try? await Task.sleep(for: .milliseconds(300))
                     }
                     let stable = bound()
-                    let ok = reached && now.isVisible(target) && stable && !panel.isKeyWindow && handedOff
+                    let below = behindApps(panel, target.managedID)
+                    let released = NSWorkspace.shared.frontmostApplication?.processIdentifier != getpid()
+                    let ok = below && released && original && baseline == input() && reached && now.isVisible(target) && stable && !panel.isKeyWindow && handedOff
                         && initial.visibleSpaces.filter { $0.displayID != display.id }.allSatisfy { now.isVisible($0) }
-                    print(ok ? "PASS" : "FAIL", target.managedID, "reached", reached, "visible", now.visibleSpaces.map(\.managedID),
-                          "bound", stable, "key", panel.isKeyWindow, "handoff", handedOff)
+                    print(ok ? "PASS" : "FAIL", target.managedID, "clean", baseline == input(), "original", original, "visible", now.visibleSpaces.map(\.managedID),
+                          "below", below, "released", released, "handoff", handedOff)
                 }
                 guard initial.visibleSpaces.allSatisfy({ SpaceReader.snapshot().isVisible($0) }) else { print("restore failed"); return }
             }
         }
+    }
+
+    // Window server lists visible windows front to back. Exclude other Spaces.
+    private func behindApps(_ panel: NSPanel, _ target: UInt64) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                as? [[String: Any]] else { return false }
+        var found = false
+        for window in windows {
+            guard let id = window[kCGWindowNumber as String] as? UInt32 else { continue }
+            if id == UInt32(panel.windowNumber) { found = true; continue }
+            guard found, window[kCGWindowLayer as String] as? Int == 0,
+                  let spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [NSNumber(value: id)] as CFArray)
+                    as? [NSNumber], spaces.contains(NSNumber(value: target)) else { continue }
+            return false
+        }
+        return found
     }
 
     private func handOff(_ target: UInt64) -> Bool {
