@@ -82,6 +82,17 @@ final class AppModel {
     }
 
 
+    @ObservationIgnored private let missionLabels = MissionLabels()
+    var missionNames: Bool {
+        get { settings.missionNames }
+        set {
+            settings.missionNames = newValue
+            Persistence.save(settings)
+            missionLabels.setEnabled(newValue && accessibilityTrusted, model: self)
+            if newValue && !accessibilityTrusted { openPreferences(.permissions) }
+        }
+    }
+
     @ObservationIgnored private var banners: [String: HUDController] = [:]
     @ObservationIgnored private let labels = DesktopLabelManager()
     @ObservationIgnored private let openHotKey = GlobalHotKey()
@@ -108,6 +119,7 @@ final class AppModel {
     func start() {
         guard pollTask == nil else { return }
         refresh(force: true)
+        missionLabels.setEnabled(settings.missionNames && accessibilityTrusted, model: self)
 
         let quickPanel = QuickPanelController(model: self)
         self.quickPanel = quickPanel
@@ -177,6 +189,7 @@ final class AppModel {
         let trusted = SpaceSwitcher.isTrusted
         if trusted != accessibilityTrusted {
             accessibilityTrusted = trusted
+            missionLabels.setEnabled(settings.missionNames && trusted, model: self)
             updateOpenShortcut()
         }
 

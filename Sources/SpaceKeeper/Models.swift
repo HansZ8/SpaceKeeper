@@ -436,6 +436,7 @@ nonisolated enum BannerPosition: String, Codable, CaseIterable {
 nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var currentDisplayOnly = false
     var showHUD = true
+    var missionNames = false
     var highlightLabel = false
     var usesLabelCue: Bool { showHUD && highlightLabel && showDesktopLabels }
     var bannerPosition: BannerPosition = .bottom
@@ -451,7 +452,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var panelTextSize: PanelTextSize = .standard
 
     enum CodingKeys: String, CodingKey {
-        case bannerPosition, bannerPoints, highlightLabel, currentDisplayOnly
+        case bannerPosition, bannerPoints, highlightLabel, currentDisplayOnly, missionNames
         case showHUD, showNameInMenuBar, showDesktopLabels, labelCorner, labelLayer, labelOpacity, notifyPinMoves, openWithModifierTap, overlayTextSize, panelTextSize
     }
 
@@ -462,6 +463,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
         currentDisplayOnly = try c.decodeIfPresent(Bool.self, forKey: .currentDisplayOnly) ?? false
+        missionNames = try c.decodeIfPresent(Bool.self, forKey: .missionNames) ?? false
         highlightLabel = try c.decodeIfPresent(Bool.self, forKey: .highlightLabel) ?? false
         showHUD = try c.decodeIfPresent(Bool.self, forKey: .showHUD) ?? d.showHUD
         showNameInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showNameInMenuBar) ?? d.showNameInMenuBar
@@ -543,5 +545,21 @@ nonisolated enum SwitcherAnchor {
     static func center(buttonX: CGFloat, width: CGFloat, available: CGFloat) -> CGFloat {
         let inset = min(available / 2, width / 2 + 10)
         return min(available - inset, max(inset, buttonX))
+    }
+}
+
+// AX uses top-left global coordinates. AppKit measures up from the primary
+// screen's bottom edge, including on displays arranged above or to the left.
+nonisolated struct ThumbnailSlot: Equatable, Sendable {
+    let frame: CGRect
+    let number: Int?
+
+    func badge(in screen: CGRect, primaryTop: CGFloat) -> CGRect? {
+        let box = CGRect(x: frame.minX, y: primaryTop - frame.maxY,
+                         width: frame.width, height: frame.height)
+        guard box.width >= 64, box.height >= 48, screen.contains(box),
+              box.maxY >= screen.maxY - screen.height * 0.25 else { return nil }
+        let width = min(200, box.width - 12)
+        return CGRect(x: box.midX - width / 2, y: box.midY - 12, width: width, height: 24)
     }
 }

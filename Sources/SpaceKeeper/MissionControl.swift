@@ -218,7 +218,7 @@ enum MissionControl {
 
     /// The number at the end of a thumbnail's label: "Desktop 3" → 3. Works in
     /// any language, since only the number is compared. Nil if there's none.
-    private static func labelNumber(of button: AXUIElement) -> Int? {
+    nonisolated private static func labelNumber(of button: AXUIElement) -> Int? {
         for attribute in [kAXTitleAttribute, kAXDescriptionAttribute] {
             if let label = string(button, attribute),
                let last = label.split(whereSeparator: \.isWhitespace).last,
@@ -536,13 +536,13 @@ enum MissionControl {
     // unexpected — never crashing on surprising data from another app.
 
     /// The value as an AXUIElement, or nil if it's something else.
-    private static func asElement(_ value: CFTypeRef?) -> AXUIElement? {
+    nonisolated private static func asElement(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return unsafeDowncast(value, to: AXUIElement.self)
     }
 
     /// The value as an AXValue of the expected kind (point, size…), or nil.
-    private static func asAXValue(_ value: CFTypeRef?, ofType type: AXValueType) -> AXValue? {
+    nonisolated private static func asAXValue(_ value: CFTypeRef?, ofType type: AXValueType) -> AXValue? {
         guard let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
         let axValue = unsafeDowncast(value, to: AXValue.self)
         return AXValueGetType(axValue) == type ? axValue : nil
@@ -556,7 +556,7 @@ enum MissionControl {
     }
 
     /// An element's position and size on screen (top-left origin, like mouse events).
-    private static func frame(of element: AXUIElement) -> CGRect? {
+    nonisolated private static func frame(of element: AXUIElement) -> CGRect? {
         var positionRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success,
@@ -612,7 +612,7 @@ enum MissionControl {
         return (names as? [String]) ?? []
     }
 
-    private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    nonisolated private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success
         else { return nil }
@@ -623,5 +623,41 @@ enum MissionControl {
         var names: CFArray?
         guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
         return (names as? [String]) ?? []
+    }
+}
+
+// A bounded, read-only scan for the optional overlay. Do not reuse the
+// interactive workflow: it opens Mission Control and can move the pointer.
+extension MissionControl {
+    nonisolated static func readStrips(pids: [pid_t]) -> [[ThumbnailSlot]] {
+        let deadline = ContinuousClock.now + .milliseconds(120)
+        func directChildren(_ element: AXUIElement) -> [AXUIElement] {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+                  let items = value as? [AnyObject] else { return [] }
+            return items.compactMap { asElement($0) }
+        }
+        var result: [[ThumbnailSlot]] = []
+        func visit(_ element: AXUIElement, depth: Int) {
+            guard depth < 12, ContinuousClock.now < deadline, !Task.isCancelled else { return }
+            if string(element, kAXIdentifierAttribute) == "mc.spaces.list" {
+                let items = directChildren(element)
+                var slots: [ThumbnailSlot] = []
+                for item in items {
+                    guard ContinuousClock.now < deadline, let rect = frame(of: item) else { return }
+                    slots.append(ThumbnailSlot(frame: rect, number: labelNumber(of: item)))
+                }
+                if !slots.isEmpty { result.append(slots) }
+                return
+            }
+            for child in directChildren(element) { visit(child, depth: depth + 1) }
+        }
+        for pid in pids {
+            let root = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(root, 0.08)
+            visit(root, depth: 0)
+            if !result.isEmpty { break }
+        }
+        return result
     }
 }
