@@ -77,5 +77,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.accessory) // menu bar only, no Dock icon
         model.start()
         statusItem = StatusItemController(model: model)
+        if CommandLine.arguments.contains("--verify-anchors") {
+            Task {
+                await model.verifyAnchors()
+                NSApp.terminate(nil)
+            }
+            return
+        }
     }
 }

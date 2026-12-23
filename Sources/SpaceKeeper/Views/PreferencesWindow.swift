@@ -94,8 +94,8 @@ private struct PermissionSettings: View {
                         Button(localized("Allow switching…", "授权切换桌面…")) { model.requestAccessibility() }
                     }
                 }
-                Text(localized("Required for double-tapping Control, simulated shortcuts and managing desktops. Viewing and renaming need no permission.",
-                               "双击 Control、模拟快捷键和增删桌面需要辅助功能权限。查看和重命名无需授权。"))
+                Text(localized("Required for double-tapping Control, full-screen switching and managing desktops. Viewing and renaming need no permission.",
+                               "双击 Control、全屏应用切换和增删桌面需要辅助功能权限。查看和重命名无需授权。"))
                     .font(.callout).foregroundStyle(.secondary)
                 LabeledContent(localized("Pin notifications", "固定顺序变更通知")) {
                     if notifications == .notDetermined {
@@ -114,10 +114,6 @@ private struct PermissionSettings: View {
                         }
                     } else { ProgressView().controlSize(.small) }
                 }
-            }
-            Section(localized("Desktop shortcuts", "桌面快捷键")) {
-                if !model.desktopsWithoutShortcuts.isEmpty { ShortcutsBanner() }
-                Button(localized("Keyboard shortcuts…", "系统键盘快捷键…")) { SystemUI.openKeyboardShortcuts() }
             }
             Section { DiagnosticsView() }
         }

@@ -14,7 +14,7 @@ A menu bar utility for macOS 26+ (tested target: macOS 27) that lets you **name 
 | **Desktop labels** | A small name tag sits in a corner of each desktop. Because the tag lives *on* that desktop, it also shows in the desktop's thumbnail in Mission Control. |
 | **Keep Spaces in a fixed order** | One switch turns off macOS's "Automatically rearrange Spaces based on most recent use" (the main reason Spaces move), then restarts the Dock. |
 | **Pin a Space** | Click the pin to record a Space's position. If it moves (dragged in Mission Control, or moved to another display), you get a notification and a warning in the panel, with "Open Mission Control", "Pin Here" and "Unpin". |
-| **Jump to a Space** | The arrow button presses Control-1…Control-0 for you. |
+| **Jump to a Space** | Activates a temporary window on the chosen desktop without sending keyboard shortcuts. |
 
 ## What macOS doesn't allow (without disabling SIP)
 
@@ -54,9 +54,7 @@ Or open `Package.swift` in Xcode to edit and debug. Note: notifications and "Lau
 1. Click the stacked-squares icon in the menu bar.
 2. Turn on **Keep Spaces in a fixed order** (the Dock restarts once).
 3. Name your desktops and pin the ones that matter.
-4. To use the jump buttons:
-   - Click **Enable Switching…** and allow SpaceKeeper under *Privacy & Security › Accessibility*.
-   - In *System Settings › Keyboard › Keyboard Shortcuts › Mission Control*, turn on **Switch to Desktop 1…N**.
+4. Leave Mission Control’s option to switch to a Space with open windows for the application enabled. Ordinary desktop jumps use a bundled helper and private SkyLight APIs. Full-screen switching still needs Accessibility.
 5. Optional: turn on **Launch at login**.
 
 ### Signing
@@ -95,7 +93,7 @@ Sources/SpaceKeeper/
   AppModel.swift              @Observable state: polling, names, pins, alerts, settings
   SpaceReader.swift           Turns window-server data into SpaceSnapshot
   Models.swift                Value types, settings, persistence
-  SystemBridges.swift         Dock "mru-spaces" pref, Control-N switching, System Settings links
+  SystemBridges.swift         Dock "mru-spaces" pref, Accessibility permission, System Settings links
   Overlays.swift              Switch HUD + per-desktop label windows
   Views/MenuPanelView.swift   The menu bar panel UI
 Resources/Info.plist          LSUIElement (no Dock icon)

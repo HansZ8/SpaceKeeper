@@ -8,8 +8,6 @@
 // What each group is for, and who uses it:
 //   • Spaces (read-only)  → SpaceReader.swift
 //   • SKCopyDisplayUUIDString → SpaceReader.swift (match Spaces to screens)
-//   • Symbolic hotkeys ("Switch to Desktop N" shortcuts)
-//                         → SpaceSwitcher in SystemBridges.swift
 // The "SK…" functions are our own small wrappers, written in CGSPrivate.c.
 // ======================================================================
 
@@ -41,9 +39,6 @@ extern CFArrayRef _Nullable CGSCopySpacesForWindows(CGSConnectionID cid, int mas
 // "Display Identifier" value in the Spaces data, so we can map Spaces to NSScreens.
 CFStringRef _Nullable SKCopyDisplayUUIDString(uint32_t displayID) CF_RETURNS_RETAINED;
 
-// Symbolic hotkeys (the system keyboard shortcuts, e.g. "Switch to Desktop N",
-// IDs 118…133). Reading and changing them is what System Settings does; the
-// change applies immediately. Wrapped so the private calls' types stay in C.
 // Brings one specific window (and its app) to the front, even when the
 // window is on another Space: macOS then slides to that Space. This is how
 // window switchers such as AltTab focus windows. It changes only which window
@@ -53,9 +48,6 @@ CFStringRef _Nullable SKCopyDisplayUUIDString(uint32_t displayID) CF_RETURNS_RET
 // 4 window server refused.
 int SKFocusWindow(int32_t pid, uint32_t windowID);
 
-bool SKIsSymbolicHotKeyEnabled(uint32_t hotKey);
-bool SKGetSymbolicHotKey(uint32_t hotKey, uint16_t *character, uint16_t *keyCode, uint64_t *modifiers);
-bool SKSetSymbolicHotKey(uint32_t hotKey, uint16_t character, uint16_t keyCode, uint64_t modifiers, bool enabled);
 
 CF_ASSUME_NONNULL_END
 

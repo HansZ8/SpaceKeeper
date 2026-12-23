@@ -301,33 +301,6 @@ private struct AutoRearrangeBanner: View {
     }
 }
 
-// Shown when some "Switch to Desktop" shortcuts are off; one click turns
-// them on (AppModel.turnOnDesktopShortcuts).
-struct ShortcutsBanner: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        NoticeBox {
-            HStack(alignment: .top, spacing: 8) {
-                Image(systemName: "keyboard")
-                    .foregroundStyle(Color.skSecondary)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(localized("Desktop shortcuts are off", "桌面快捷键尚未开启"))
-                        .skFont(.caption, weight: .semibold)
-                    Text(localized("Jumping needs macOS’s “Switch to Desktop” shortcuts: ⌃1…⌃0 for Desktops 1–10, ⌃⌥1…⌃⌥6 for 11–16.", "切换桌面需要开启系统快捷键。桌面 1–10 使用 ⌃1…⌃0，桌面 11–16 使用 ⌃⌥1…⌃⌥6。"))
-                        .skFont(.caption)
-                        .foregroundStyle(Color.skSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-                Spacer(minLength: 4)
-                Button(localized("Turn On Shortcuts", "开启快捷键")) { model.turnOnDesktopShortcuts() }
-                    .skControlSize()
-            }
-        }
-    }
-}
 
 // MARK: - Spaces list
 

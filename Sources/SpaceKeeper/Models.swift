@@ -34,7 +34,7 @@ import CoreGraphics
 //   position      – its slot in Mission Control's strip, counting
 //                   full-screen apps too (used by MissionControl.swift)
 //   desktopNumber – its number for the "Switch to Desktop N" shortcuts,
-//                   counted across all displays (used by SpaceSwitcher)
+//                   counted across all displays
 nonisolated struct SpaceInfo: Identifiable, Hashable, Sendable {
     enum Kind: Hashable, Sendable { case desktop, fullScreen }
 

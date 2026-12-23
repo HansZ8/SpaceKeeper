@@ -167,6 +167,7 @@ echo "▸ Assembling ${APP}…"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/$APP_NAME"
+bash AnchorHelper/build.sh "$APP"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 if [[ -n "${APP_VERSION:-}" ]]; then
@@ -184,6 +185,7 @@ xattr -cr "$APP"
 
 prepare_signing
 echo "▸ Signing with ${IDENTITY}…"
+codesign --force --options runtime --timestamp=none ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --sign "$IDENTITY" "$APP/Contents/Helpers/SpaceKeeperAnchor"
 codesign --force --options runtime --timestamp=none ${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"} --sign "$IDENTITY" "$APP"
 # Signed — lock the keychain again now rather than at the end of the script.
 [[ -f "$SIGN_KEYCHAIN" ]] && security lock-keychain "$SIGN_KEYCHAIN" 2>/dev/null || true

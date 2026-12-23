@@ -15,7 +15,7 @@
 //
 // It hands the low-level work to helper files:
 //   SpaceReader      – read Spaces            HUDController / DesktopLabelManager
-//   SpaceSwitcher    – switch desktops          (Overlays.swift) – on-screen text
+//   AnchorHelper     – switch desktops          (Overlays.swift) – on-screen text
 //   DockPreferences  – fixed-order setting    MissionControl  – add/remove desktops
 //   Persistence      – save/load (Models)     DoubleTapControl / GlobalHotKey /
 //   A11y             – VoiceOver, display       QuickPanelController – the panel
@@ -52,7 +52,7 @@ final class AppModel {
     private(set) var listOrder: [String: [String]] = Persistence.loadListOrder()
     private(set) var pinAlerts: [PinAlert] = []
     private(set) var autoRearrangeEnabled = DockPreferences.autoRearrangeEnabled
-    private(set) var accessibilityTrusted = SpaceSwitcher.isTrusted
+    private(set) var accessibilityTrusted = AccessibilityAccess.isTrusted
     private(set) var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
     var statusMessage: String?
     var openingDisplayID: String?
@@ -194,7 +194,7 @@ final class AppModel {
     //   • if you changed Space: tells VoiceOver and shows the switch banner (HUD)
     // `force: true` does all of this even when nothing seems to have changed.
     func refresh(force: Bool = false) {
-        let trusted = SpaceSwitcher.isTrusted
+        let trusted = AccessibilityAccess.isTrusted
         if trusted != accessibilityTrusted {
             accessibilityTrusted = trusted
             missionLabels.setEnabled(settings.missionNames && trusted, model: self)
@@ -489,7 +489,7 @@ final class AppModel {
         pendingJump?.cancel()
         // Record why a click did nothing, for Diagnostics.
         guard canSwitch(to: space) else {
-            lastSwitchReport = "\(space.defaultName) clicked: ignored (no shortcut number and not full screen)"
+            lastSwitchReport = "\(space.defaultName) clicked: ignored (no desktop number and not full screen)"
             return
         }
         guard !snapshot.isVisible(space) else {
@@ -635,7 +635,7 @@ final class AppModel {
             statusMessage = localized("You have \(Self.maxDesktopsPerDisplay) desktops, the most macOS allows. Remove one to add another.", "已达到 \(Self.maxDesktopsPerDisplay) 个桌面的上限，请先移除一个。")
             return
         }
-        guard SpaceSwitcher.isTrusted else { openPreferences(.permissions); return }
+        guard AccessibilityAccess.isTrusted else { openPreferences(.permissions); return }
         MissionControl.noteAddStarted()
         let displayID = snapshot.activeSpace?.displayID ?? snapshot.displays.first?.id
         let displayIndex = snapshot.displays.firstIndex { $0.id == displayID } ?? 0
@@ -669,7 +669,7 @@ final class AppModel {
         guard canRemove(space),
               let displayIndex = snapshot.displays.firstIndex(where: { $0.id == space.displayID })
         else { return }
-        guard SpaceSwitcher.isTrusted else { openPreferences(.permissions); return }
+        guard AccessibilityAccess.isTrusted else { openPreferences(.permissions); return }
         let name = displayName(for: space)
         isChangingDesktops = true
         Task { [weak self] in
@@ -723,10 +723,6 @@ final class AppModel {
     }
 
     // --- SWITCHING DESKTOPS --------------------------------------------------
-    // macOS has no "go to Space N" function for apps, so SpaceSwitcher
-    // (SystemBridges.swift) presses your "Switch to Desktop N" keyboard
-    // shortcut for you. switchTo() then checks a second later that the switch
-    // really happened and explains what to fix if it didn't.
     // MARK: Switching
 
     func canSwitch(to space: SpaceInfo) -> Bool {
@@ -747,27 +743,6 @@ final class AppModel {
         return snapshot.isVisible(space)
     }
 
-    /// Apps known to turn macOS's desktop shortcuts off while they're in
-    /// front (virtual machines and remote-desktop apps), by bundle ID prefix.
-    /// Add to this list if another app turns out to do the same.
-    private static let shortcutBlockingApps = [
-        "com.parallels.",            // Parallels Desktop and its VM windows
-        "com.vmware.fusion",         // VMware Fusion
-        "com.utmapp.",               // UTM
-        "org.virtualbox.",           // VirtualBox
-        "com.microsoft.rdc",         // Windows App / Microsoft Remote Desktop
-        "com.citrix.",               // Citrix Workspace
-        "com.vmware.horizon", "com.omnissa.horizon", // Horizon Client
-        "com.apple.ScreenSharing",   // Screen Sharing
-        "com.teamviewer.", "com.realvnc.",
-    ]
-
-    private static func blocksDesktopShortcuts(_ app: NSRunningApplication?) -> Bool {
-        guard let app, app.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              let bundleID = app.bundleIdentifier
-        else { return false }
-        return shortcutBlockingApps.contains { bundleID.hasPrefix($0) }
-    }
 
     /// Adds a step to the Diagnostics line for the switch in progress.
     private func note(_ steps: inout [String], _ label: String, _ step: String) {
@@ -792,7 +767,7 @@ final class AppModel {
     /// there, press its thumbnail in Mission Control. Works however many
     /// desktops you have.
     private func switchToFullScreen(_ space: SpaceInfo) {
-        guard SpaceSwitcher.isTrusted else { openPreferences(.permissions); return }
+        guard AccessibilityAccess.isTrusted else { openPreferences(.permissions); return }
         let name = displayName(for: space)
         let label = space.defaultName
         lastSwitchReport = "\(label): started"
@@ -833,126 +808,81 @@ final class AppModel {
         }
     }
 
+    private var switching = false
+
     func switchTo(_ space: SpaceInfo) {
+        guard !switching else { return }
         if space.kind == .fullScreen { switchToFullScreen(space); return }
-        guard let number = space.desktopNumber else { return }
-        guard SpaceSwitcher.isTrusted else { openPreferences(.permissions); return }
-        Task { [weak self] in
-            // Give the menu bar panel a moment to close first.
-            try? await Task.sleep(for: .milliseconds(200))
-            guard let self else { return }
-            // The app you were using. Some apps — Parallels Desktop, other virtual
-            // machines and remote-desktop apps — switch macOS's desktop shortcuts
-            // OFF while they're in front, so they can pass the keys to the other
-            // computer. ONLY for those apps, if the first press doesn't work,
-            // SpaceKeeper briefly makes itself the active app (which makes that
-            // app turn the shortcuts back on) and presses again. For any other
-            // app it never takes the keyboard away.
-            let frontApp = NSWorkspace.shared.frontmostApplication
-            let frontName = frontApp?.localizedName ?? "unknown app"
-            let mayRetry = Self.blocksDesktopShortcuts(frontApp)
-
-            // Hold the keyboard while pressing the shortcut, so a keystroke
-            // macOS ignores can't type a digit into the app you were using
-            // (KeystrokeCatcher, SystemBridges.swift). If the keyboard can't be
-            // held, don't press keys at all: use Mission Control instead.
-            let catcher = KeystrokeCatcher.shared
-            catcher.hold()
-            try? await Task.sleep(for: .milliseconds(60)) // let the window server route keys to it
-            guard catcher.isHolding else {
-                catcher.release()
-                let moved = await self.switchViaMissionControl(space)
-                self.lastSwitchReport = "Desktop \(number): couldn't hold the keyboard safely, so didn't press keys → "
-                    + (moved ? "switched via Mission Control" : "Mission Control didn't switch either")
-                self.statusMessage = moved ? nil : localized("SpaceKeeper couldn't switch to Desktop \(number). Try again.", "无法切换到桌面 \(number)，请重试。")
-                return
-            }
-
-            switch SpaceSwitcher.switchTo(desktop: number) {
-            case .failure(let error):
-                catcher.release()
-                // No usable shortcut (off, or beyond Desktop 16): go via Mission Control.
-                let moved = await self.switchViaMissionControl(space)
-                self.lastSwitchReport = "Desktop \(number): no shortcut (\(error.message)) → "
-                    + (moved ? "switched via Mission Control" : "Mission Control didn't switch either")
-                self.statusMessage = moved ? nil : error.message
-            case .success(let shortcut):
-                // Hold the keyboard just until the keystroke has been delivered,
-                // then give it back, so your own typing isn't swallowed.
-                try? await Task.sleep(for: .milliseconds(150))
-                catcher.release()
-                // The switch animation takes about half a second.
-                try? await Task.sleep(for: .milliseconds(750))
-                self.refresh()
-                var moved = self.snapshot.isVisible(space)
-                var retried = false
-                if !moved && mayRetry {
-                    retried = true
-                    NSApp.activate()
-                    try? await Task.sleep(for: .milliseconds(300))
-                    if catcher.hold() { // only press keys while the keyboard is held
-                        try? await Task.sleep(for: .milliseconds(60))
-                        _ = SpaceSwitcher.switchTo(desktop: number)
-                        try? await Task.sleep(for: .milliseconds(150))
-                        catcher.release()
-                        try? await Task.sleep(for: .milliseconds(750))
-                        self.refresh()
-                        moved = self.snapshot.isVisible(space)
-                    } else {
-                        catcher.release()
-                    }
+        switching = true
+        Task {
+            defer { switching = false }
+            let current = SpaceReader.snapshot()
+            guard let target = current.space(withKey: space.key),
+                  target.displayID == space.displayID, target.desktopNumber != nil,
+                  !current.isVisible(target) else { return }
+            let helper = Process()
+            helper.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SpaceKeeperAnchor")
+            helper.arguments = [String(target.managedID)]
+            do {
+                try helper.run()
+                for _ in 0..<100 where helper.isRunning {
+                    try? await Task.sleep(for: .milliseconds(40))
                 }
-                // Last resort, which doesn't depend on keyboard shortcuts at all:
-                // open Mission Control and press the desktop's thumbnail.
-                var viaMissionControl = false
-                if !moved {
-                    viaMissionControl = true
-                    moved = await self.switchViaMissionControl(space)
+                if helper.isRunning {
+                    helper.terminate()
+                    lastSwitchReport = "Anchor timed out"
+                } else {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    refresh()
+                    let reached = snapshot.isVisible(target)
+                    lastSwitchReport = "Anchor exit \(helper.terminationStatus), target \(target.managedID), reached \(reached)"
+                    if reached { statusMessage = nil; return }
                 }
-                let outcome = viaMissionControl
-                    ? (moved ? "macOS ignored the shortcut, so switched via Mission Control" : "Mission Control didn't switch either")
-                    : moved ? "switched"
-                    : mayRetry ? "macOS did not switch"
-                    : "macOS did not switch (no retry: \(frontName) isn't an app known to block the shortcuts)"
-                self.lastSwitchReport = "Desktop \(number): pressed \(shortcut.symbol) while \(frontName) was in front"
-                    + (retried ? ", then again with SpaceKeeper in front" : "") + " → \(outcome)"
-                self.statusMessage = moved ? nil
-                    : localized("SpaceKeeper couldn't switch to Desktop \(number), either with \(shortcut.symbol) or through Mission Control. Copy the Diagnostics report and send it for help.", "快捷键 \(shortcut.symbol) 和调度中心均无法切换到桌面 \(number)，可复制诊断报告以寻求帮助。")
+            } catch {
+                lastSwitchReport = "Anchor launch failed: \(error.localizedDescription)"
             }
+            statusMessage = localized("Switch failed. Check Mission Control’s switch-to-app-space setting.",
+                                      "切换失败，请检查调度中心中切换到应用程序所在空间的设置。")
         }
     }
 
-    /// Desktops (up to 16) whose "Switch to Desktop" shortcut is off.
-    var desktopsWithoutShortcuts: [Int] {
-        snapshot.allSpaces.compactMap(\.desktopNumber)
-            .filter { $0 <= SpaceSwitcher.maxDesktop }
-            .filter { SpaceSwitcher.shortcutState(forDesktop: $0) == .off }
-    }
-
-    func turnOnDesktopShortcuts() {
-        let count = snapshot.allSpaces.compactMap(\.desktopNumber).max() ?? 1
-        let changed = SpaceSwitcher.enableDesktopShortcuts(upTo: count)
-        statusMessage = changed > 0
-            ? localized("Turned on \(changed) “Switch to Desktop” shortcut\(changed == 1 ? "" : "s"). Try a jump arrow.", "已开启 \(changed) 个切换桌面快捷键，请试用跳转箭头。")
-            : localized("Couldn't change the shortcuts. Turn them on in System Settings › Keyboard › Keyboard Shortcuts › Mission Control.", "无法更改快捷键，请在系统设置 › 键盘 › 键盘快捷键 › 调度中心开启。")
-        refresh(force: true)
+    // Explicit local integration check. Exercise the tile action and restore each display.
+    func verifyAnchors() async {
+        let initial = SpaceReader.snapshot()
+        guard !initial.visibleSpaces.isEmpty else { print("FAIL no displays"); return }
+        for display in initial.displays {
+            guard let start = display.currentSpace, start.desktopNumber != nil else { continue }
+            for target in display.spaces where target.desktopNumber != nil && target.key != start.key {
+                for destination in [target, start] {
+                    refresh()
+                    quickPanel?.show()
+                    try? await Task.sleep(for: .milliseconds(250))
+                    let opened = quickPanel?.isShown == true
+                    jump(to: destination, waitForDoubleClick: true)
+                    await pendingJump?.value
+                    while switching { try? await Task.sleep(for: .milliseconds(100)) }
+                    try? await Task.sleep(for: .milliseconds(400))
+                    let result = SpaceReader.snapshot()
+                    let ok = opened && quickPanel?.isShown == false && result.isVisible(destination) && initial.visibleSpaces
+                        .filter { $0.displayID != display.id }.allSatisfy { result.isVisible($0) }
+                    print(ok ? "PASS" : "FAIL", destination.managedID, result.visibleSpaces.map(\.managedID), lastSwitchReport)
+                }
+                guard initial.visibleSpaces.allSatisfy({ SpaceReader.snapshot().isVisible($0) }) else {
+                    print("FAIL restore"); return
+                }
+            }
+        }
     }
 
     // The text shown under "Diagnostics" in the panel. Each line checks one
     // thing that a feature depends on, to make problems easy to track down.
     /// Plain-text report of everything switching depends on.
     var diagnosticsReport: String {
-        let desktops = snapshot.allSpaces.compactMap(\.desktopNumber).filter { $0 <= SpaceSwitcher.maxDesktop }
-        let shortcuts = (desktops.isEmpty ? [1, 2] : desktops)
-            .map { "  Desktop \($0): \(SpaceSwitcher.shortcutState(forDesktop: $0).summary)" }
-            .joined(separator: "\n")
         return """
         Accessibility: \(accessibilityTrusted ? "allowed" : "NOT allowed")
         Mission Control: \(missionStatus)
         Signed by: \(Diagnostics.signature)
         App: \(Diagnostics.appPath)
-        Shortcuts:
-        \(shortcuts)
         Last switch: \(lastSwitchReport)
         Open shortcut double-tap ⌃: \(doubleTap.status); used \(doubleTap.pressCount)×
         Open shortcut ⌃⌥S: \(openHotKey.status); pressed \(openHotKey.pressCount)×
@@ -976,7 +906,7 @@ final class AppModel {
     }
 
     func requestAccessibility() {
-        SpaceSwitcher.requestTrust()
+        AccessibilityAccess.requestTrust()
         SystemUI.openAccessibilitySettings()
     }
 
@@ -1022,7 +952,7 @@ final class AppModel {
         get { settings.openWithModifierTap }
         set {
             updateSettings { $0.openWithModifierTap = newValue }
-            if newValue && !SpaceSwitcher.isTrusted { openPreferences(.permissions) }
+            if newValue && !AccessibilityAccess.isTrusted { openPreferences(.permissions) }
             updateOpenShortcut()
         }
     }
