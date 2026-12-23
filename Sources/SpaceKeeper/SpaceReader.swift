@@ -87,6 +87,11 @@ enum SpaceReader {
 
     // MARK: Screens
 
+    static var pointerScreen: NSScreen? {
+        let point = NSEvent.mouseLocation
+        return NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main ?? NSScreen.screens.first
+    }
+
     // Turns macOS's display ID (a UUID text string) into an NSScreen — the
     // AppKit object that knows the screen's size and position.
     static func screen(forDisplayID id: String) -> NSScreen? {

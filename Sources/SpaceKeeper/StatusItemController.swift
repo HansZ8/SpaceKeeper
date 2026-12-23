@@ -24,6 +24,9 @@ final class StatusItemController: NSObject {
     private let model: AppModel
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
+    private var lastScreen: NSScreen?
+    private var watcher: Task<Void, Never>?
+
     init(model: AppModel) {
         self.model = model
         super.init()
@@ -35,6 +38,15 @@ final class StatusItemController: NSObject {
         }
         update()
         observe()
+        // Focus can stay in a window on another screen. Poll only the pointer,
+        // never the window server's full Space inventory, between changes.
+        watcher = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(180))
+                guard let self else { return }
+                if self.lastScreen != SpaceReader.pointerScreen { self.update() }
+            }
+        }
     }
 
     // MARK: Drawing
@@ -44,17 +56,15 @@ final class StatusItemController: NSObject {
         let hasAlert = !model.pinAlerts.isEmpty
         button.image = hasAlert ? Self.warningIcon : Self.normalIcon
 
-        // macOS mirrors one NSStatusItem across menu bars. Keep the summary
-        // independent of pointer focus and expose unabridged names on hover.
-        let visible = model.snapshot.visibleSpaces
-        let names = visible.map { model.displayName(for: $0) }
-        let summary = names.map { $0.truncated(to: max(5, 24 / max(1, names.count))) }.joined(separator: " | ")
-        button.title = model.showNameInMenuBar && !summary.isEmpty ? " " + summary : ""
-        let details = visible.map { "\($0.displayName) · \(model.displayName(for: $0))" }
-        var spoken = (["SpaceKeeper"] + details).joined(separator: ", ")
+        lastScreen = SpaceReader.pointerScreen
+        let id = lastScreen.flatMap { SpaceReader.uuid(of: $0) }
+        let space = model.snapshot.panelDisplays(onlyCurrent: true, openingID: id).first?.currentSpace
+        let name = space.map { model.displayName(for: $0) } ?? ""
+        button.title = model.showNameInMenuBar && !name.isEmpty ? " " + name.truncated(to: 24) : ""
+        var spoken = name.isEmpty ? "SpaceKeeper" : "SpaceKeeper, " + name
         if hasAlert { spoken += localized(", warning: pinned order changed", "，注意：固定顺序已改变") }
         button.setAccessibilityLabel(spoken)
-        button.toolTip = details.isEmpty ? localized("SpaceKeeper — click to show your desktops (double-tap Control)", "SpaceKeeper — 单击或双击 Control 查看桌面") : details.joined(separator: "\n")
+        button.toolTip = name.isEmpty ? localized("SpaceKeeper — click to show your desktops (double-tap Control)", "SpaceKeeper — 单击或双击 Control 查看桌面") : name
     }
 
     /// Re-runs update() whenever any AppModel value it reads changes.
@@ -62,7 +72,7 @@ final class StatusItemController: NSObject {
         withObservationTracking {
             _ = model.pinAlerts
             _ = model.showNameInMenuBar
-            _ = model.currentSpace
+            _ = model.snapshot
             _ = model.configs // names
         } onChange: { [weak self] in
             Task { @MainActor in
