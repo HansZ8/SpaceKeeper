@@ -665,12 +665,14 @@ extension MissionControl {
                 }
                 if explicit || fallback {
                     lists += 1
+                    let listFrame = explicit ? frame(of: element) : nil
                     let slots = items.compactMap { item -> ThumbnailSlot? in
                         guard let rect = frame(of: item) else { return nil }
                         let number = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
                             string(item, $0).flatMap(ThumbnailSlot.desktopNumber)
                         }.first
-                        return ThumbnailSlot(frame: rect, number: number)
+                        let box = listFrame.map { ThumbnailSlot.windowManagerFrame(rect, list: $0) } ?? rect
+                        return ThumbnailSlot(frame: box, number: number)
                     }
                     if slots.count == items.count, !slots.isEmpty, !result.contains(slots) { result.append(slots) }
                 } else {

@@ -129,3 +129,24 @@ assert(zip(folded,folded.dropFirst()).allSatisfy { $0.maxX < $1.minX })
 let legend = ThumbnailSlot.legend(count: 3, screen: left, safeTop: 32)
 assert(legend.count == 3 && legend[1].midX == left.midX && legend.allSatisfy { left.contains($0) })
 print("Mission Control expanded, compact and legend layouts passed")
+
+// Actual WindowManager samples from a 2048×1152 display above the built-in panel.
+let external = CGRect(x: -196, y: -1152, width: 2048, height: 1152)
+let bar = CGRect(x: -196, y: -1152, width: 2048, height: 202)
+assert(ThumbnailSlot.activeScreens(backdrops: [external], bars: []) == [])
+assert(ThumbnailSlot.activeScreens(backdrops: [], bars: [bar]) == [])
+assert(ThumbnailSlot.activeScreens(backdrops: [external], bars: [bar.offsetBy(dx: 0, dy: 1152)]) == [])
+assert(ThumbnailSlot.activeScreens(backdrops: [external], bars: [bar]) == [external])
+for compact in [true, false] {
+    let list = CGRect(x: -196, y: -1152, width: 2048, height: compact ? 40 : 146)
+    let xs: [CGFloat] = compact ? [766,828,890] : [636,828,1020]
+    let items = xs.map { x in
+        let raw = CGRect(x: x, y: compact ? -1184.5 : -1074.5, width: 190, height: 129)
+        return ThumbnailSlot(frame: ThumbnailSlot.windowManagerFrame(raw, list: list), number: nil)
+    }
+    let screen = CGRect(x: -196, y: 982, width: 2048, height: 1152)
+    let frames = ThumbnailSlot.captionFrames(items, screen: screen, primaryTop: 982)!
+    assert(frames.map(\.midX) == xs)
+    assert(frames.allSatisfy { $0.midY == (compact ? 2088 : 2056.5) })
+}
+print("WindowManager visibility and dual-screen geometry passed")

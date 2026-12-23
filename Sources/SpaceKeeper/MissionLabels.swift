@@ -6,7 +6,6 @@ final class MissionLabels {
     private var worker: Task<Void, Never>?
     private var windows: [String: CaptionPanel] = [:]
     private var sessionPeak = 0
-    private var lastProbe = ContinuousClock.now
 
     func setEnabled(_ enabled: Bool, model: AppModel) {
         worker?.cancel()
@@ -33,55 +32,69 @@ final class MissionLabels {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.processIdentifier
         }
         guard let top = NSScreen.screens.first?.frame.maxY, !pids.isEmpty else { clear(); return }
-        // Layer 20 is only a fast path. Some macOS builds expose the AX
-        // strip without this window. Probe periodically even without a hint.
-        let probe = !windows.isEmpty || ContinuousClock.now - lastProbe >= .milliseconds(650)
+        // The desktop can retain AX nodes after dismissal. Require the live
+        // WindowManager backdrop and its top strip on the same display.
         let scan = await Task.detached(priority: .utility) {
-            let hint = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
-            let active = hint?.contains { entry in
-                guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t else { return false }
-                return pids.contains(pid) && entry[kCGWindowLayer as String] as? Int == 20
-            } ?? false
-            let result = (probe || active) ? MissionControl.readStrips(pids: pids) : nil
-            return (active, result)
+            let regions = Self.activeRegions(pids)
+            guard !regions.isEmpty else { return (regions, (rows: [[ThumbnailSlot]](), lists: 0)) }
+            let result = MissionControl.readStrips(pids: pids)
+            // AX traversal can outlast the closing animation.
+            return (Self.activeRegions(pids), result)
         }.value
-        guard !Task.isCancelled, let result = scan.1 else { return }
-        lastProbe = .now
-        guard NSEvent.pressedMouseButtons == 0 else { clear(); return }
+        guard !Task.isCancelled else { return }
+        let result = scan.1
+        guard !scan.0.isEmpty, result.lists > 0, NSEvent.pressedMouseButtons == 0 else {
+            if !windows.isEmpty { clear() }
+            sessionPeak = 0
+            return
+        }
         let strips = result.rows
         var live = Set<String>()
         var matched = 0
         var legends = 0
-        let detected = scan.0 || result.lists > 0
-        if detected {
-            for display in SpaceReader.snapshot().displays {
-                guard let screen = SpaceReader.screen(forDisplayID: display.id) else { continue }
-                let strip = display.matchedSlots(strips, in: screen.frame, primaryTop: top)
-                let frames = strip.flatMap { ThumbnailSlot.captionFrames($0, screen: screen.frame, primaryTop: top) }
-                let targets = frames ?? ThumbnailSlot.legend(count: display.spaces.count,
-                    screen: screen.frame, safeTop: screen.safeAreaInsets.top)
-                if frames != nil { matched += 1 } else { legends += 1 }
-                for (space, rect) in zip(display.spaces, targets) {
-                    let name = model.customName(for: space.key)
-                    guard space.kind == .desktop, !name.isEmpty else { continue }
-                    let title = frames == nil ? "\(space.desktopNumber ?? space.index) · \(name)" : name
-                    live.insert(space.key)
-                    show(space.key, title: title, frame: rect, scale: screen.backingScaleFactor)
-                }
+        for display in SpaceReader.snapshot().displays {
+            guard let screen = SpaceReader.screen(forDisplayID: display.id) else { continue }
+            let bounds = CGRect(x: screen.frame.minX, y: top - screen.frame.maxY,
+                                width: screen.frame.width, height: screen.frame.height)
+            guard scan.0.contains(where: { $0.contains(CGPoint(x: bounds.midX, y: bounds.midY)) }) else { continue }
+            let strip = display.matchedSlots(strips, in: screen.frame, primaryTop: top)
+            let frames = strip.flatMap { ThumbnailSlot.captionFrames($0, screen: screen.frame, primaryTop: top) }
+            let targets = frames ?? ThumbnailSlot.legend(count: display.spaces.count,
+                screen: screen.frame, safeTop: screen.safeAreaInsets.top)
+            if frames != nil { matched += 1 } else { legends += 1 }
+            for (space, rect) in zip(display.spaces, targets) {
+                let name = model.customName(for: space.key)
+                guard space.kind == .desktop, !name.isEmpty else { continue }
+                let title = frames == nil ? "\(space.desktopNumber ?? space.index) · \(name)" : name
+                live.insert(space.key)
+                show(space.key, title: title, frame: rect, scale: screen.backingScaleFactor)
             }
         }
         for key in Set(windows.keys).subtracting(live) {
             windows.removeValue(forKey: key)?.close()
         }
-        if detected {
-            // Preserve the best sample through the closing animation.
-            let score = result.lists + strips.count * 10 + matched * 100 + live.count * 1000
-            guard score >= sessionPeak else { return }
-            sessionPeak = score
-            let status = localized("AX lists \(result.lists) · rows \(strips.count) · displays \(matched) · legends \(legends) · badges \(live.count)",
-                                   "空间栏 \(result.lists) · 可读行 \(strips.count) · 匹配屏幕 \(matched) · 索引行 \(legends) · 已请求显示 \(live.count)")
-            if model.missionStatus != status { model.missionStatus = status }
-        } else { sessionPeak = 0 }
+        // Preserve the best sample through the closing animation.
+        let score = result.lists + strips.count * 10 + matched * 100 + live.count * 1000
+        guard score >= sessionPeak else { return }
+        sessionPeak = score
+        let status = localized("AX lists \(result.lists) · rows \(strips.count) · displays \(matched) · legends \(legends) · badges \(live.count)",
+                               "空间栏 \(result.lists) · 可读行 \(strips.count) · 匹配屏幕 \(matched) · 索引行 \(legends) · 已请求显示 \(live.count)")
+        if model.missionStatus != status { model.missionStatus = status }
+    }
+
+    nonisolated private static func activeRegions(_ pids: [pid_t]) -> [CGRect] {
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        var layers: [pid_t: [Int: [CGRect]]] = [:]
+        for window in windows {
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                  let level = window[kCGWindowLayer as String] as? Int, [14, 19, 20].contains(level),
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds) else { continue }
+            layers[pid, default: [:]][level, default: []].append(rect)
+        }
+        return layers.values.flatMap { group in
+            ThumbnailSlot.activeScreens(backdrops: (group[19] ?? []) + (group[20] ?? []), bars: group[14] ?? [])
+        }
     }
 
     private func show(_ key: String, title: String, frame: CGRect, scale: CGFloat) {
@@ -107,17 +120,17 @@ private final class CaptionPanel: NSPanel {
         isOpaque = false
         hasShadow = false
         backgroundColor = .clear
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = 11
         let capsule = NSView()
-        capsule.wantsLayer = true
-        capsule.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
-        capsule.layer?.cornerRadius = 11
+        glass.contentView = capsule
         label.font = .systemFont(ofSize: 12, weight: .semibold)
-        label.textColor = .white
+        label.textColor = .labelColor
         label.alignment = .center
         label.maximumNumberOfLines = 1
         label.lineBreakMode = .byTruncatingTail
         capsule.addSubview(label)
-        contentView = capsule
+        contentView = glass
         setAccessibilityElement(false)
     }
 
@@ -126,7 +139,7 @@ private final class CaptionPanel: NSPanel {
     func place(_ title: String, in slot: CGRect, scale: CGFloat) {
         if label.stringValue != title { label.stringValue = title }
         let natural = label.intrinsicContentSize
-        let width = min(slot.width, ceil(natural.width) + 14)
+        let width = min(slot.width, ceil(natural.width) + 18)
         func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
         let target = CGRect(x: snap(slot.midX - width / 2), y: snap(slot.minY), width: width, height: slot.height)
         if frame != target { setFrame(target, display: true) }

@@ -611,6 +611,24 @@ extension DisplaySpaces {
 // Use a single baseline per physical screen. The selected item's AX outline
 // can be taller than its neighbours. Slot centres, not text widths, determine X.
 extension ThumbnailSlot {
+    nonisolated static func activeScreens(backdrops: [CGRect], bars: [CGRect]) -> [CGRect] {
+        backdrops.filter { screen in
+            bars.contains { bar in
+                abs(bar.minX - screen.minX) <= 1 && abs(bar.minY - screen.minY) <= 1 &&
+                abs(bar.width - screen.width) <= 1 && bar.height > 0 && bar.height < screen.height / 2
+            }
+        }
+    }
+
+    // WindowManager reports the centre in AXPosition for mc.spaces.list
+    // children. Even when folded it reports the full preview size.
+    nonisolated static func windowManagerFrame(_ raw: CGRect, list: CGRect) -> CGRect {
+        if list.height < raw.height {
+            return CGRect(x: raw.minX - 16, y: list.maxY - 31, width: 32, height: 22)
+        }
+        return raw.offsetBy(dx: -raw.width / 2, dy: -raw.height / 2)
+    }
+
     static func captionFrames(_ slots: [Self], screen: CGRect, primaryTop: CGFloat) -> [CGRect]? {
         let boxes = slots.map { $0.appKitFrame(primaryTop: primaryTop) }
         guard !boxes.isEmpty, boxes.allSatisfy({ $0.width > 0 && $0.height > 0 }) else { return nil }
@@ -622,7 +640,7 @@ extension ThumbnailSlot {
         guard pitch >= 30 else { return nil }
         // Some systems report a short text rect *below* an expanded preview.
         // Only the topmost text row is a collapsed strip.
-        let compact = h < 44 && top - center < 52
+        let compact = h < 44 && top - center <= 64
         let y: CGFloat
         if compact {
             y = center - h / 2 - 15
