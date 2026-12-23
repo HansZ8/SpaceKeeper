@@ -60,8 +60,15 @@ final class AppModel {
     var buttonX: CGFloat = 0
     var panelWidthLimit: CGFloat = 900
     var panelHeightLimit: CGFloat = 700
+    var orderedDisplays: [DisplaySpaces] { settings.ordered(snapshot.displays) }
+    func moveDisplay(_ id: String, by step: Int) {
+        settings.moveDisplay(id, by: step, in: snapshot.displays)
+        Persistence.save(settings)
+    }
+
     var panelDisplays: [DisplaySpaces] {
-        snapshot.panelDisplays(onlyCurrent: settings.currentDisplayOnly, openingID: openingDisplayID)
+        if !settings.currentDisplayOnly { return orderedDisplays }
+        return snapshot.panelDisplays(onlyCurrent: true, openingID: openingDisplayID)
     }
     var currentDisplayOnly: Bool {
         get { settings.currentDisplayOnly }

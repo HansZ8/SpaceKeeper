@@ -436,6 +436,24 @@ nonisolated enum BannerPosition: String, Codable, CaseIterable {
 nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var currentDisplayOnly = false
     var showHUD = true
+    var displayOrder: [String] = []
+
+    func ordered(_ displays: [DisplaySpaces]) -> [DisplaySpaces] {
+        displays.sorted {
+            (displayOrder.firstIndex(of: $0.id) ?? Int.max) < (displayOrder.firstIndex(of: $1.id) ?? Int.max)
+        }
+    }
+
+    // Swap connected neighbours without discarding a disconnected screen's slot.
+    mutating func moveDisplay(_ id: String, by step: Int, in displays: [DisplaySpaces]) {
+        let ids = ordered(displays).map(\.id)
+        guard let index = ids.firstIndex(of: id), ids.indices.contains(index + step) else { return }
+        for key in ids where !displayOrder.contains(key) { displayOrder.append(key) }
+        if let a = displayOrder.firstIndex(of: id), let b = displayOrder.firstIndex(of: ids[index + step]) {
+            displayOrder.swapAt(a, b)
+        }
+    }
+
     var missionNames = false
     var highlightLabel = false
     var usesLabelCue: Bool { showHUD && highlightLabel && showDesktopLabels }
@@ -452,7 +470,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var panelTextSize: PanelTextSize = .standard
 
     enum CodingKeys: String, CodingKey {
-        case bannerPosition, bannerPoints, highlightLabel, currentDisplayOnly, missionNames
+        case displayOrder, bannerPosition, bannerPoints, highlightLabel, currentDisplayOnly, missionNames
         case showHUD, showNameInMenuBar, showDesktopLabels, labelCorner, labelLayer, labelOpacity, notifyPinMoves, openWithModifierTap, overlayTextSize, panelTextSize
     }
 
@@ -463,6 +481,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
         currentDisplayOnly = try c.decodeIfPresent(Bool.self, forKey: .currentDisplayOnly) ?? false
+        displayOrder = try c.decodeIfPresent([String].self, forKey: .displayOrder) ?? []
         missionNames = try c.decodeIfPresent(Bool.self, forKey: .missionNames) ?? false
         highlightLabel = try c.decodeIfPresent(Bool.self, forKey: .highlightLabel) ?? false
         showHUD = try c.decodeIfPresent(Bool.self, forKey: .showHUD) ?? d.showHUD

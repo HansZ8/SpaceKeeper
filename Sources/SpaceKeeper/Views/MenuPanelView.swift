@@ -355,6 +355,18 @@ private struct DesktopGridView: View {
                                     .accessibilityAddTraits(.isHeader)
                             }
                             Spacer()
+                            if !compact && displays.count > 1 {
+                                Button { model.moveDisplay(display.id, by: -1) } label: {
+                                    Image(systemName: "chevron.up")
+                                }
+                                .disabled(display.id == displays.first?.id)
+                                .help(localized("Move display earlier", "上移显示器，菜单栏中向左移动"))
+                                Button { model.moveDisplay(display.id, by: 1) } label: {
+                                    Image(systemName: "chevron.down")
+                                }
+                                .disabled(display.id == displays.last?.id)
+                                .help(localized("Move display later", "下移显示器，菜单栏中向右移动"))
+                            }
                             if !compact && model.hasCustomOrder(display) {
                                 Button(localized("Reset to Mission Control Order", "恢复调度中心顺序")) { model.resetOrder(for: display) }
                                     .buttonStyle(.link)
@@ -950,7 +962,7 @@ struct DesktopManagement: View {
             VStack(spacing: 16) {
                 if !model.pinAlerts.isEmpty { PinAlertsView() }
                 if model.autoRearrangeEnabled { AutoRearrangeBanner() }
-                DesktopGridView(displays: model.snapshot.displays, columns: 5, compact: false)
+                DesktopGridView(displays: model.orderedDisplays, columns: 5, compact: false)
             }.padding(20)
         }
     }

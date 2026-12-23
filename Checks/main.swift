@@ -87,3 +87,13 @@ preferences.missionNames = true
 let optedIn = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
 assert(optedIn.missionNames)
 print("Mission Control coordinate and opt-in checks passed")
+
+let third = screen("C", 3)
+assert(restored.displayOrder.isEmpty)
+preferences.moveDisplay("B", by: -1, in: [a,b,third])
+assert(preferences.ordered([third,a,b]) == [b,a,third])
+preferences.moveDisplay("C", by: -1, in: [b,third])
+let reordered = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
+assert(reordered.ordered([a,b,third]) == [third,a,b])
+assert(reordered.ordered([third,b]) == [third,b])
+print("Display ordering checks passed")

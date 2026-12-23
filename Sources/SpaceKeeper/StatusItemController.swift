@@ -24,9 +24,6 @@ final class StatusItemController: NSObject {
     private let model: AppModel
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
-    private var lastScreen: NSScreen?
-    private var watcher: Task<Void, Never>?
-
     init(model: AppModel) {
         self.model = model
         super.init()
@@ -39,15 +36,6 @@ final class StatusItemController: NSObject {
         }
         update()
         observe()
-        // Focus can stay in a window on another screen. Poll only the pointer,
-        // never the window server's full Space inventory, between changes.
-        watcher = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(180))
-                guard let self else { return }
-                if self.lastScreen != SpaceReader.pointerScreen { self.update() }
-            }
-        }
     }
 
     // MARK: Drawing
@@ -57,11 +45,11 @@ final class StatusItemController: NSObject {
         let hasAlert = !model.pinAlerts.isEmpty
         button.image = hasAlert ? Self.warningIcon : Self.normalIcon
 
-        lastScreen = SpaceReader.pointerScreen
-        let id = lastScreen.flatMap { SpaceReader.uuid(of: $0) }
-        let space = model.snapshot.panelDisplays(onlyCurrent: true, openingID: id).first?.currentSpace
-        let name = space.map { model.displayName(for: $0) } ?? ""
-        button.title = model.showNameInMenuBar && !name.isEmpty ? " " + name.truncated(to: 24) : ""
+        let spaces = model.orderedDisplays.compactMap(\.currentSpace)
+        let limit = max(5, 24 / max(1, spaces.count))
+        let summary = spaces.map { model.displayName(for: $0).truncated(to: limit) }.joined(separator: " | ")
+        button.title = model.showNameInMenuBar && !summary.isEmpty ? " " + summary : ""
+        let name = spaces.map { "\($0.displayName) · \(model.displayName(for: $0))" }.joined(separator: "\n")
         var spoken = name.isEmpty ? "SpaceKeeper" : "SpaceKeeper, " + name
         if hasAlert { spoken += localized(", warning: pinned order changed", "，注意：固定顺序已改变") }
         button.setAccessibilityLabel(spoken)
@@ -73,7 +61,7 @@ final class StatusItemController: NSObject {
         withObservationTracking {
             _ = model.pinAlerts
             _ = model.showNameInMenuBar
-            _ = model.snapshot
+            _ = model.orderedDisplays
             _ = model.configs // names
         } onChange: { [weak self] in
             Task { @MainActor in
