@@ -6,11 +6,15 @@ import SwiftUI
 final class MissionLabels {
     private var worker: Task<Void, Never>?
     private var windows: [String: NSPanel] = [:]
+    private var sessionPeak = 0
+    private var lastProbe = ContinuousClock.now
     private var titles: [String: String] = [:]
 
     func setEnabled(_ enabled: Bool, model: AppModel) {
         worker?.cancel()
+        sessionPeak = 0
         clear()
+        model.missionStatus = enabled ? localized("Waiting for Mission Control", "等待检测调度中心") : ""
         guard enabled else { return }
         worker = Task { [weak self, weak model] in
             while !Task.isCancelled {
@@ -32,42 +36,51 @@ final class MissionLabels {
             NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.processIdentifier
         }
         guard let top = NSScreen.screens.first?.frame.maxY, !pids.isEmpty else { clear(); return }
-        let strips = await Task.detached(priority: .utility) {
-            // A layer-20 Dock window is a hint, not sufficient to place a name.
-            guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                       kCGNullWindowID) as? [[String: Any]],
-                  info.contains(where: { entry in
-                      guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t else { return false }
-                      return pids.contains(pid) && entry[kCGWindowLayer as String] as? Int == 20
-                  }) else { return [[ThumbnailSlot]]() }
-            return MissionControl.readStrips(pids: pids)
+        // Layer 20 is only a fast path. Some macOS builds expose the AX
+        // strip without this window. Probe periodically even without a hint.
+        let probe = !windows.isEmpty || ContinuousClock.now - lastProbe >= .milliseconds(650)
+        let scan = await Task.detached(priority: .utility) {
+            let hint = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+            let active = hint?.contains { entry in
+                guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t else { return false }
+                return pids.contains(pid) && entry[kCGWindowLayer as String] as? Int == 20
+            } ?? false
+            let result = (probe || active) ? MissionControl.readStrips(pids: pids) : nil
+            return (active, result)
         }.value
-        guard !Task.isCancelled else { return }
-        guard !strips.isEmpty, NSEvent.pressedMouseButtons == 0 else {
-            clear()
-            return
-        }
+        guard !Task.isCancelled, let result = scan.1 else { return }
+        lastProbe = .now
+        guard NSEvent.pressedMouseButtons == 0 else { clear(); return }
+        let strips = result.rows
         var live = Set<String>()
-        for display in SpaceReader.snapshot().displays {
-            guard let screen = SpaceReader.screen(forDisplayID: display.id) else { continue }
-            let matches = strips.filter { strip in
-                strip.count == display.spaces.count &&
-                strip.allSatisfy { $0.badge(in: screen.frame, primaryTop: top) != nil }
-            }
-            guard matches.count == 1, let strip = matches.first else { continue }
-            for (space, slot) in zip(display.spaces, strip) {
-                let title = model.customName(for: space.key)
-                guard space.kind == .desktop, !title.isEmpty, let number = slot.number,
-                      number == space.index || number == space.desktopNumber,
-                      let rect = slot.badge(in: screen.frame, primaryTop: top) else { continue }
-                live.insert(space.key)
-                show(space.key, title: title, frame: rect)
+        var matched = 0
+        if !strips.isEmpty {
+            for display in SpaceReader.snapshot().displays {
+                guard let screen = SpaceReader.screen(forDisplayID: display.id),
+                      let strip = display.matchedSlots(strips, in: screen.frame, primaryTop: top) else { continue }
+                matched += 1
+                for (space, slot) in zip(display.spaces, strip) {
+                    let title = model.customName(for: space.key)
+                    guard space.kind == .desktop, !title.isEmpty,
+                          let rect = slot.badge(in: screen.frame, primaryTop: top) else { continue }
+                    live.insert(space.key)
+                    show(space.key, title: title, frame: rect)
+                }
             }
         }
         for key in Set(windows.keys).subtracting(live) {
             windows.removeValue(forKey: key)?.close()
             titles[key] = nil
         }
+        if result.lists > 0 || scan.0 {
+            // Preserve the best sample through the closing animation.
+            let score = result.lists + strips.count * 10 + matched * 100 + live.count * 1000
+            guard score >= sessionPeak else { return }
+            sessionPeak = score
+            let status = localized("AX lists \(result.lists) · rows \(strips.count) · displays \(matched) · badges \(live.count)",
+                                   "空间栏 \(result.lists) · 可读行 \(strips.count) · 匹配屏幕 \(matched) · 已请求显示 \(live.count)")
+            if model.missionStatus != status { model.missionStatus = status }
+        } else { sessionPeak = 0 }
     }
 
     private func show(_ key: String, title: String, frame: CGRect) {

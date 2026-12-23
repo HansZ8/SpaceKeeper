@@ -90,6 +90,7 @@ final class AppModel {
 
 
     @ObservationIgnored private let missionLabels = MissionLabels()
+    var missionStatus = ""
     var missionNames: Bool {
         get { settings.missionNames }
         set {
@@ -947,6 +948,7 @@ final class AppModel {
             .joined(separator: "\n")
         return """
         Accessibility: \(accessibilityTrusted ? "allowed" : "NOT allowed")
+        Mission Control: \(missionStatus)
         Signed by: \(Diagnostics.signature)
         App: \(Diagnostics.appPath)
         Shortcuts:

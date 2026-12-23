@@ -857,9 +857,13 @@ struct AppearanceSettings: View {
                 }
                 Toggle(localized("Names on Mission Control thumbnails (experimental)", "调度中心缩略图显示名称（实验性）"), isOn: $model.missionNames)
                 if model.missionNames {
-                    Text(localized("Expand the Spaces strip. Only named desktops with verified positions are shown. Requires Accessibility.",
-                                   "展开空间栏后，仅为坐标可确认且已命名的桌面显示标签。需要辅助功能权限。"))
-                        .font(.callout).foregroundStyle(.secondary)
+                    if model.accessibilityTrusted {
+                        Text(model.missionStatus).font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        Button(localized("Accessibility permission required…", "需要辅助功能授权，前往设置…")) {
+                            model.openPreferences(.permissions)
+                        }
+                    }
                 }
                 SettingRow(localized("Label each desktop", "显示桌面标签")) {
                     Toggle(localized("Label each desktop", "显示桌面标签"), isOn: $model.showDesktopLabels)

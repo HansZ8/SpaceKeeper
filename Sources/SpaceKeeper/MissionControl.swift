@@ -619,7 +619,7 @@ enum MissionControl {
         return value as? String
     }
 
-    private static func actions(of element: AXUIElement) -> [String] {
+    nonisolated private static func actions(of element: AXUIElement) -> [String] {
         var names: CFArray?
         guard AXUIElementCopyActionNames(element, &names) == .success else { return [] }
         return (names as? [String]) ?? []
@@ -629,35 +629,55 @@ enum MissionControl {
 // A bounded, read-only scan for the optional overlay. Do not reuse the
 // interactive workflow: it opens Mission Control and can move the pointer.
 extension MissionControl {
-    nonisolated static func readStrips(pids: [pid_t]) -> [[ThumbnailSlot]] {
-        let deadline = ContinuousClock.now + .milliseconds(120)
+    nonisolated static func readStrips(pids: [pid_t]) -> (rows: [[ThumbnailSlot]], lists: Int) {
         func directChildren(_ element: AXUIElement) -> [AXUIElement] {
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
-                  let items = value as? [AnyObject] else { return [] }
-            return items.compactMap { asElement($0) }
+            for attribute in [kAXChildrenAttribute, kAXVisibleChildrenAttribute, "AXChildrenInNavigationOrder"] {
+                var value: CFTypeRef?
+                if AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+                   let items = value as? [AnyObject], !items.isEmpty {
+                    return items.compactMap { asElement($0) }
+                }
+            }
+            return []
         }
         var result: [[ThumbnailSlot]] = []
-        func visit(_ element: AXUIElement, depth: Int) {
-            guard depth < 12, ContinuousClock.now < deadline, !Task.isCancelled else { return }
-            if string(element, kAXIdentifierAttribute) == "mc.spaces.list" {
-                let items = directChildren(element)
-                var slots: [ThumbnailSlot] = []
-                for item in items {
-                    guard ContinuousClock.now < deadline, let rect = frame(of: item) else { return }
-                    slots.append(ThumbnailSlot(frame: rect, number: labelNumber(of: item)))
-                }
-                if !slots.isEmpty { result.append(slots) }
-                return
-            }
-            for child in directChildren(element) { visit(child, depth: depth + 1) }
-        }
+        var lists = 0
         for pid in pids {
+            let deadline = ContinuousClock.now + .milliseconds(100)
             let root = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(root, 0.08)
-            visit(root, depth: 0)
-            if !result.isEmpty { break }
+            AXUIElementSetMessagingTimeout(root, 0.05)
+            var queue = [root]
+            var index = 0
+            while index < queue.count, index < 240, ContinuousClock.now < deadline, !Task.isCancelled {
+                let element = queue[index]
+                index += 1
+                let identifier = string(element, kAXIdentifierAttribute) ?? ""
+                let explicit = identifier == "mc.spaces.list"
+                let role = string(element, kAXRoleAttribute)
+                if role == "AXDockItem" || role == kAXMenuBarRole { continue }
+                let items = directChildren(element)
+                // Generic button lists are too ambiguous for a passive overlay.
+                let fallback = !explicit && role == kAXListRole && !items.isEmpty && items.contains { item in
+                    actions(of: item).contains("AXRemoveDesktop") ||
+                    [kAXTitleAttribute, kAXDescriptionAttribute].contains { attribute in
+                        string(item, attribute).flatMap(ThumbnailSlot.desktopNumber) != nil
+                    }
+                }
+                if explicit || fallback {
+                    lists += 1
+                    let slots = items.compactMap { item -> ThumbnailSlot? in
+                        guard let rect = frame(of: item) else { return nil }
+                        let number = [kAXTitleAttribute, kAXDescriptionAttribute].compactMap {
+                            string(item, $0).flatMap(ThumbnailSlot.desktopNumber)
+                        }.first
+                        return ThumbnailSlot(frame: rect, number: number)
+                    }
+                    if slots.count == items.count, !slots.isEmpty, !result.contains(slots) { result.append(slots) }
+                } else {
+                    queue.append(contentsOf: items.prefix(240))
+                }
+            }
         }
-        return result
+        return (result, lists)
     }
 }

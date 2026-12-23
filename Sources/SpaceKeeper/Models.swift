@@ -573,12 +573,48 @@ nonisolated struct ThumbnailSlot: Equatable, Sendable {
     let frame: CGRect
     let number: Int?
 
+    // AX descriptions vary by language and can end with a selection state.
+    static func desktopNumber(_ text: String) -> Int? {
+        let value = text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.hasPrefix("desktop") || value.hasPrefix("桌面") else { return nil }
+        return value.split(whereSeparator: { !$0.isNumber }).first.flatMap { Int($0) }
+    }
+
+    func appKitFrame(primaryTop: CGFloat) -> CGRect {
+        CGRect(x: frame.minX, y: primaryTop - frame.maxY, width: frame.width, height: frame.height)
+    }
+
     func badge(in screen: CGRect, primaryTop: CGFloat) -> CGRect? {
-        let box = CGRect(x: frame.minX, y: primaryTop - frame.maxY,
-                         width: frame.width, height: frame.height)
-        guard box.width >= 64, box.height >= 48, screen.contains(box),
-              box.maxY >= screen.maxY - screen.height * 0.25 else { return nil }
-        let width = min(200, box.width - 12)
-        return CGRect(x: box.midX - width / 2, y: box.midY - 12, width: width, height: 24)
+        let box = appKitFrame(primaryTop: primaryTop)
+        guard box.width >= 38, box.height >= 12, box.height < screen.height * 0.45,
+              screen.contains(CGPoint(x: box.midX, y: box.midY)),
+              box.maxY >= screen.maxY - screen.height * 0.3 else { return nil }
+        let width = min(200, box.width - 6)
+        // A collapsed strip may expose only the title. Place the badge just
+        // below that title instead of discarding the whole display.
+        let y = box.height < 44 ? box.minY - 26 : box.midY - 12
+        let result = CGRect(x: box.midX - width / 2, y: y, width: width, height: 24)
+        return screen.contains(result) ? result : nil
+    }
+}
+
+extension DisplaySpaces {
+    // Match by geometry, never by the user's presentation order. Keep
+    // full-screen slots in the row so desktops after them don't shift.
+    func matchedSlots(_ strips: [[ThumbnailSlot]], in screen: CGRect, primaryTop: CGFloat) -> [ThumbnailSlot]? {
+        let candidates = strips.filter { strip in
+            guard strip.count == spaces.count, !strip.isEmpty else { return false }
+            return strip.allSatisfy { slot in
+                let rect = slot.appKitFrame(primaryTop: primaryTop)
+                return screen.contains(CGPoint(x: rect.midX, y: rect.midY))
+            }
+        }
+        guard candidates.count == 1, let row = candidates.first else { return nil }
+        let sorted = row.sorted { $0.frame.midX < $1.frame.midX }
+        guard zip(sorted, sorted.dropFirst()).allSatisfy({ $0.frame.maxX <= $1.frame.minX + 2 }) else { return nil }
+        let pairs = zip(spaces, sorted).filter { $0.0.kind == .desktop && $0.1.number != nil }
+        guard pairs.allSatisfy({ $0.index == $1.number }) ||
+              pairs.allSatisfy({ $0.desktopNumber == $1.number }) else { return nil }
+        return sorted
     }
 }
