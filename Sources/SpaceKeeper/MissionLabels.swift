@@ -1,14 +1,12 @@
 import AppKit
-import SwiftUI
 
-/// Optional, click-through labels inside expanded Mission Control thumbnails.
+/// Optional, click-through labels for compact and expanded Mission Control.
 /// No screen capture, OCR, simulated input or changes to the system captions.
 final class MissionLabels {
     private var worker: Task<Void, Never>?
-    private var windows: [String: NSPanel] = [:]
+    private var windows: [String: CaptionPanel] = [:]
     private var sessionPeak = 0
     private var lastProbe = ContinuousClock.now
-    private var titles: [String: String] = [:]
 
     func setEnabled(_ enabled: Bool, model: AppModel) {
         worker?.cancel()
@@ -28,7 +26,6 @@ final class MissionLabels {
     private func clear() {
         windows.values.forEach { $0.close() }
         windows.removeAll()
-        titles.removeAll()
     }
 
     private func tick(_ model: AppModel) async {
@@ -54,49 +51,87 @@ final class MissionLabels {
         let strips = result.rows
         var live = Set<String>()
         var matched = 0
-        if !strips.isEmpty {
+        var legends = 0
+        let detected = scan.0 || result.lists > 0
+        if detected {
             for display in SpaceReader.snapshot().displays {
-                guard let screen = SpaceReader.screen(forDisplayID: display.id),
-                      let strip = display.matchedSlots(strips, in: screen.frame, primaryTop: top) else { continue }
-                matched += 1
-                for (space, slot) in zip(display.spaces, strip) {
-                    let title = model.customName(for: space.key)
-                    guard space.kind == .desktop, !title.isEmpty,
-                          let rect = slot.badge(in: screen.frame, primaryTop: top) else { continue }
+                guard let screen = SpaceReader.screen(forDisplayID: display.id) else { continue }
+                let strip = display.matchedSlots(strips, in: screen.frame, primaryTop: top)
+                let frames = strip.flatMap { ThumbnailSlot.captionFrames($0, screen: screen.frame, primaryTop: top) }
+                let targets = frames ?? ThumbnailSlot.legend(count: display.spaces.count,
+                    screen: screen.frame, safeTop: screen.safeAreaInsets.top)
+                if frames != nil { matched += 1 } else { legends += 1 }
+                for (space, rect) in zip(display.spaces, targets) {
+                    let name = model.customName(for: space.key)
+                    guard space.kind == .desktop, !name.isEmpty else { continue }
+                    let title = frames == nil ? "\(space.desktopNumber ?? space.index) · \(name)" : name
                     live.insert(space.key)
-                    show(space.key, title: title, frame: rect)
+                    show(space.key, title: title, frame: rect, scale: screen.backingScaleFactor)
                 }
             }
         }
         for key in Set(windows.keys).subtracting(live) {
             windows.removeValue(forKey: key)?.close()
-            titles[key] = nil
         }
-        if result.lists > 0 || scan.0 {
+        if detected {
             // Preserve the best sample through the closing animation.
             let score = result.lists + strips.count * 10 + matched * 100 + live.count * 1000
             guard score >= sessionPeak else { return }
             sessionPeak = score
-            let status = localized("AX lists \(result.lists) · rows \(strips.count) · displays \(matched) · badges \(live.count)",
-                                   "空间栏 \(result.lists) · 可读行 \(strips.count) · 匹配屏幕 \(matched) · 已请求显示 \(live.count)")
+            let status = localized("AX lists \(result.lists) · rows \(strips.count) · displays \(matched) · legends \(legends) · badges \(live.count)",
+                                   "空间栏 \(result.lists) · 可读行 \(strips.count) · 匹配屏幕 \(matched) · 索引行 \(legends) · 已请求显示 \(live.count)")
             if model.missionStatus != status { model.missionStatus = status }
         } else { sessionPeak = 0 }
     }
 
-    private func show(_ key: String, title: String, frame: CGRect) {
-        let panel = windows[key] ?? NSPanel.overlay(level: .popUpMenu,
-            behavior: [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary])
-        if titles[key] != title {
-            let badge = Text(title).font(.system(size: 12, weight: .semibold))
-                .lineLimit(1).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3)
-                .background(.black.opacity(0.76), in: Capsule())
-            let host = NSHostingView(rootView: badge)
-            host.sizingOptions = []
-            panel.contentView = host
-            titles[key] = title
-        }
-        if panel.frame != frame { panel.setFrame(frame, display: true) }
-        if !panel.isVisible { panel.orderFrontRegardless() }
+    private func show(_ key: String, title: String, frame: CGRect, scale: CGFloat) {
+        let panel = windows[key] ?? CaptionPanel()
+        panel.place(title, in: frame, scale: scale)
         windows[key] = panel
+    }
+}
+
+// Mission Control owns the strip above visibleFrame. A standard NSPanel can
+// be constrained away from it. Position the actual capsule, not a larger host.
+private final class CaptionPanel: NSPanel {
+    private let label = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        animationBehavior = .none
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        level = .popUpMenu
+        isOpaque = false
+        hasShadow = false
+        backgroundColor = .clear
+        let capsule = NSView()
+        capsule.wantsLayer = true
+        capsule.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.82).cgColor
+        capsule.layer?.cornerRadius = 11
+        label.font = .systemFont(ofSize: 12, weight: .semibold)
+        label.textColor = .white
+        label.alignment = .center
+        label.maximumNumberOfLines = 1
+        label.lineBreakMode = .byTruncatingTail
+        capsule.addSubview(label)
+        contentView = capsule
+        setAccessibilityElement(false)
+    }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    func place(_ title: String, in slot: CGRect, scale: CGFloat) {
+        if label.stringValue != title { label.stringValue = title }
+        let natural = label.intrinsicContentSize
+        let width = min(slot.width, ceil(natural.width) + 14)
+        func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+        let target = CGRect(x: snap(slot.midX - width / 2), y: snap(slot.minY), width: width, height: slot.height)
+        if frame != target { setFrame(target, display: true) }
+        label.frame = CGRect(x: 5, y: snap((slot.height - natural.height) / 2),
+                             width: width - 10, height: natural.height)
+        if !isVisible { orderFrontRegardless() }
     }
 }
