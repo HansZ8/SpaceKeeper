@@ -74,14 +74,14 @@ print("Switcher anchor checks passed")
 
 let left = CGRect(x: -1920, y: -250, width: 1920, height: 1060)
 let slot = ThumbnailSlot(frame: CGRect(x: -1160, y: 300, width: 160, height: 90), number: 1)
-let badge = slot.badge(in: left, primaryTop: 1080)
+let badge = ThumbnailSlot.captionFrames([slot], screen: left, primaryTop: 1080)?.first
 assert(badge?.midX == -1080 && badge?.midY == 735)
-assert(slot.badge(in: CGRect(x: 0, y: 0, width: 1920, height: 1080), primaryTop: 1080) == nil)
+assert(ThumbnailSlot.captionFrames([slot], screen: CGRect(x: 0, y: 0, width: 1920, height: 1080), primaryTop: 1080) == nil)
 let collapsed = ThumbnailSlot(frame: CGRect(x: -1160, y: 300, width: 160, height: 22), number: 1)
-assert(collapsed.badge(in: left, primaryTop: 1080)?.maxY == 756)
+assert(ThumbnailSlot.captionFrames([collapsed], screen: left, primaryTop: 1080)?.first?.maxY == 754)
 let above = CGRect(x: 0, y: 1080, width: 1440, height: 900)
 let upper = ThumbnailSlot(frame: CGRect(x: 300, y: -880, width: 120, height: 80), number: 2)
-assert(upper.badge(in: above, primaryTop: 1080)?.midY == 1920)
+assert(ThumbnailSlot.captionFrames([upper], screen: above, primaryTop: 1080)?.first?.midY == 1920)
 assert(!restored.missionNames)
 preferences.missionNames = true
 let optedIn = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
@@ -108,3 +108,24 @@ assert(a.matchedSlots([[slot,slot]], in: left, primaryTop: 1080) == nil)
 assert(a.matchedSlots([[slot,upper]], in: left, primaryTop: 1080) == nil)
 assert(a.matchedSlots([[slot,ThumbnailSlot(frame: neighbour.frame, number: 3)]], in: left, primaryTop: 1080) == nil)
 print("AX matching checks passed")
+
+// A selected thumbnail has an enlarged focus ring. Its neighbours must
+// retain the same baseline and the half-pitch margins must never intersect.
+let expanded = [0,1,2].map { i in
+    let box = CGRect(x: 8 + 192 * i, y: 5, width: 160, height: 90)
+    return ThumbnailSlot(frame: i == 1 ? box.insetBy(dx: -4, dy: -4).offsetBy(dx: 0, dy: 2) : box, number: i+3)
+}
+let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
+let positions = ThumbnailSlot.captionFrames(expanded, screen: primary, primaryTop: 900)!
+assert(positions.map(\.midX) == [88,280,472])
+assert(Set(positions.map(\.midY)) == [850])
+let narrow = (0..<3).map { i in
+    ThumbnailSlot(frame: CGRect(x: 16 + i * 62, y: 9, width: 32, height: 22), number: i+3)
+}
+let folded = ThumbnailSlot.captionFrames(narrow, screen: primary, primaryTop: 900)!
+assert(folded.map(\.midX) == [32,94,156])
+assert(folded.allSatisfy { $0.maxY < 869 })
+assert(zip(folded,folded.dropFirst()).allSatisfy { $0.maxX < $1.minX })
+let legend = ThumbnailSlot.legend(count: 3, screen: left, safeTop: 32)
+assert(legend.count == 3 && legend[1].midX == left.midX && legend.allSatisfy { left.contains($0) })
+print("Mission Control expanded, compact and legend layouts passed")

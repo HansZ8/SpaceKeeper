@@ -584,18 +584,7 @@ nonisolated struct ThumbnailSlot: Equatable, Sendable {
         CGRect(x: frame.minX, y: primaryTop - frame.maxY, width: frame.width, height: frame.height)
     }
 
-    func badge(in screen: CGRect, primaryTop: CGFloat) -> CGRect? {
-        let box = appKitFrame(primaryTop: primaryTop)
-        guard box.width >= 38, box.height >= 12, box.height < screen.height * 0.45,
-              screen.contains(CGPoint(x: box.midX, y: box.midY)),
-              box.maxY >= screen.maxY - screen.height * 0.3 else { return nil }
-        let width = min(200, box.width - 6)
-        // A collapsed strip may expose only the title. Place the badge just
-        // below that title instead of discarding the whole display.
-        let y = box.height < 44 ? box.minY - 26 : box.midY - 12
-        let result = CGRect(x: box.midX - width / 2, y: y, width: width, height: 24)
-        return screen.contains(result) ? result : nil
-    }
+
 }
 
 extension DisplaySpaces {
@@ -616,5 +605,48 @@ extension DisplaySpaces {
         guard pairs.allSatisfy({ $0.index == $1.number }) ||
               pairs.allSatisfy({ $0.desktopNumber == $1.number }) else { return nil }
         return sorted
+    }
+}
+
+// Use a single baseline per physical screen. The selected item's AX outline
+// can be taller than its neighbours. Slot centres, not text widths, determine X.
+extension ThumbnailSlot {
+    static func captionFrames(_ slots: [Self], screen: CGRect, primaryTop: CGFloat) -> [CGRect]? {
+        let boxes = slots.map { $0.appKitFrame(primaryTop: primaryTop) }
+        guard !boxes.isEmpty, boxes.allSatisfy({ $0.width > 0 && $0.height > 0 }) else { return nil }
+        let h = boxes.map(\.height).sorted()[boxes.count / 2]
+        let center = boxes.map(\.midY).sorted()[boxes.count / 2]
+        let top = screen.maxY
+        guard center <= top, center > top - screen.height * 0.35 else { return nil }
+        let pitch = zip(boxes, boxes.dropFirst()).map { $1.midX - $0.midX }.min() ?? boxes[0].width
+        guard pitch >= 30 else { return nil }
+        // Some systems report a short text rect *below* an expanded preview.
+        // Only the topmost text row is a collapsed strip.
+        let compact = h < 44 && top - center < 52
+        let y: CGFloat
+        if compact {
+            y = center - h / 2 - 15
+        } else if h < 44 {
+            y = center + min(60, (top - center) * 0.5)
+        } else {
+            y = center
+        }
+        let width = min(240, pitch - 5)
+        let frames = boxes.map { box in
+            let half = min(width / 2, box.midX - screen.minX, screen.maxX - box.midX)
+            return CGRect(x: box.midX - half, y: y - 11, width: half * 2, height: 22)
+        }
+        guard frames.allSatisfy({ $0.size.width >= 25 }) else { return nil }
+        return frames.allSatisfy { screen.contains($0) } ? frames : nil
+    }
+
+    // Without thumbnail geometry show a numbered legend, not guessed captions.
+    static func legend(count: Int, screen: CGRect, safeTop: CGFloat) -> [CGRect] {
+        guard count > 0 else { return [] }
+        let pitch = min(124, (screen.width - 24) / CGFloat(count))
+        guard pitch >= 34 else { return [] }
+        let start = screen.midX - pitch * CGFloat(count) / 2
+        let y = screen.maxY - max(44, safeTop + 6) - 22
+        return (0..<count).map { CGRect(x: start + CGFloat($0) * pitch + 2, y: y, width: pitch - 4, height: 22) }
     }
 }
