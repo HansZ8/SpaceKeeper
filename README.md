@@ -14,7 +14,7 @@ A menu bar utility for macOS 26+ (tested target: macOS 27) that lets you **name 
 | **Desktop labels** | A small name tag sits in a corner of each desktop. Because the tag lives *on* that desktop, it also shows in the desktop's thumbnail in Mission Control. |
 | **Keep Spaces in a fixed order** | One switch turns off macOS's "Automatically rearrange Spaces based on most recent use" (the main reason Spaces move), then restarts the Dock. |
 | **Pin a Space** | Click the pin to record a Space's position. If it moves (dragged in Mission Control, or moved to another display), you get a notification and a warning in the panel, with "Open Mission Control", "Pin Here" and "Unpin". |
-| **Jump to a Space** | Activates a temporary window on the chosen desktop without sending keyboard shortcuts. |
+| **Jump to a Space** | Activates the resident label on the chosen desktop without sending keyboard shortcuts. |
 
 ## What macOS doesn't allow (without disabling SIP)
 
@@ -54,7 +54,7 @@ Or open `Package.swift` in Xcode to edit and debug. Note: notifications and "Lau
 1. Click the stacked-squares icon in the menu bar.
 2. Turn on **Keep Spaces in a fixed order** (the Dock restarts once).
 3. Name your desktops and pin the ones that matter.
-4. Leave Mission Control’s option to switch to a Space with open windows for the application enabled. Ordinary desktop jumps use a bundled helper and private SkyLight APIs. Full-screen switching still needs Accessibility.
+4. Leave Mission Control’s option to switch to a Space with open windows for the application enabled. Ordinary desktop jumps reuse a click-through label bound to each Space via private SkyLight APIs. Hidden labels remain transparent. A bundled helper handles failed jumps. Full-screen switching still needs Accessibility.
 5. Optional: turn on **Launch at login**.
 
 ### Signing

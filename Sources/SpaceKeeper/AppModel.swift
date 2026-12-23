@@ -820,6 +820,16 @@ final class AppModel {
             guard let target = current.space(withKey: space.key),
                   target.displayID == space.displayID, target.desktopNumber != nil,
                   !current.isVisible(target) else { return }
+            let switched = await labels.activate(target)
+            refresh()
+            if switched || snapshot.isVisible(target) {
+                lastSwitchReport = "Resident label → \(target.managedID)"
+                statusMessage = nil
+                return
+            }
+            // Never redirect a newer user-initiated switch or a removed Space.
+            guard let before = current.display(withID: target.displayID)?.currentSpace,
+                  snapshot.isVisible(before), snapshot.space(withKey: target.key) == target else { return }
             let helper = Process()
             helper.executableURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SpaceKeeperAnchor")
             helper.arguments = [String(target.managedID)]
@@ -848,6 +858,12 @@ final class AppModel {
 
     // Explicit local integration check. Exercise the tile action and restore each display.
     func verifyAnchors() async {
+        func inputCounts() -> [UInt32] {
+            let events: [CGEventType] = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
+            return events.map { CGEventSource.counterForEventType(.hidSystemState, eventType: $0) }
+        }
+        let baseline = inputCounts()
+        defer { print("Input unchanged", baseline == inputCounts()) }
         let initial = SpaceReader.snapshot()
         guard !initial.visibleSpaces.isEmpty else { print("FAIL no displays"); return }
         for display in initial.displays {
@@ -858,14 +874,23 @@ final class AppModel {
                     quickPanel?.show()
                     try? await Task.sleep(for: .milliseconds(250))
                     let opened = quickPanel?.isShown == true
+                    let id = labels.windowID(destination.key)
                     jump(to: destination, waitForDoubleClick: true)
                     await pendingJump?.value
                     while switching { try? await Task.sleep(for: .milliseconds(100)) }
+                    let animated = labels.isHighlighted(destination.key)
+                    for _ in 0..<35 {
+                        if labels.isSettled(destination) { break }
+                        try? await Task.sleep(for: .milliseconds(100))
+                    }
                     try? await Task.sleep(for: .milliseconds(400))
+                    let same = id != nil && id == labels.windowID(destination.key)
+                    let settled = labels.isSettled(destination)
                     let result = SpaceReader.snapshot()
-                    let ok = opened && quickPanel?.isShown == false && result.isVisible(destination) && initial.visibleSpaces
+                    let ok = same && settled && lastSwitchReport.hasPrefix("Resident label")
+                        && (!settings.usesLabelCue || animated) && opened && quickPanel?.isShown == false && result.isVisible(destination) && initial.visibleSpaces
                         .filter { $0.displayID != display.id }.allSatisfy { result.isVisible($0) }
-                    print(ok ? "PASS" : "FAIL", destination.managedID, result.visibleSpaces.map(\.managedID), lastSwitchReport)
+                    print(ok ? "PASS" : "FAIL", destination.managedID, result.visibleSpaces.map(\.managedID), lastSwitchReport, "same", same, "highlight", animated, "settled", settled)
                 }
                 guard initial.visibleSpaces.allSatisfy({ SpaceReader.snapshot().isVisible($0) }) else {
                     print("FAIL restore"); return

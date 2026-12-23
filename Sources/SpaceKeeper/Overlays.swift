@@ -22,6 +22,7 @@
 // ======================================================================
 
 import AppKit
+import CGSPrivate
 import SwiftUI
 
 // A reusable recipe for an invisible, click-through, never-focused window.
@@ -157,86 +158,169 @@ extension View {
 
 // MARK: - Per-desktop labels
 
-// The trick that makes a label belong to ONE desktop: a normal window
-// stays on the Space where it was first shown. So when you first visit a
-// desktop, we create its label window there and macOS keeps it on that
-// desktop — it even shows in that desktop's Mission Control thumbnail.
-// `panels` remembers one label window per Space key.
-/// Puts a small name tag on each desktop. A window that is not set to "join all
-/// Spaces" belongs to the Space it was first shown on, so we create one label the
-/// first time each desktop becomes visible and macOS keeps it there. Because the
-/// label lives on that desktop, it also appears in that desktop's thumbnail in
-/// Mission Control.
+// A label can take focus only during an explicit jump. Its Space is checked
+// before activation because display reconfiguration can move a window.
+private final class ResidentLabel: NSPanel {
+    var focusing = false
+    var idleLevel: NSWindow.Level = .normal
+    var hiddenLabel = false
+    override var canBecomeKey: Bool { focusing }
+    override var canBecomeMain: Bool { focusing }
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        isReleasedWhenClosed = false
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        animationBehavior = .none
+        collectionBehavior = []
+        setAccessibilityElement(false)
+    }
+
+    var ids: CFArray { [NSNumber(value: windowNumber)] as CFArray }
+
+    func belongs(to id: UInt64) -> Bool {
+        let spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), 7, ids) as? [NSNumber]
+        return spaces == [NSNumber(value: id)]
+    }
+
+    func settle() {
+        guard !focusing else { return }
+        level = idleLevel
+        if level == .normal { orderBack(nil) }
+        alphaValue = hiddenLabel ? 0.001 : 1
+    }
+}
+
 final class DesktopLabelManager {
+    private typealias Move = @convention(c) (Int32, CFArray, UInt64) -> Void
+    private static let move: Move? = {
+        guard let lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let symbol = dlsym(lib, "SLSMoveWindowsToManagedSpace") else { return nil }
+        return unsafeBitCast(symbol, to: Move.self)
+    }()
+    private var panels: [String: ResidentLabel] = [:]
     private var pulses: [String: LabelPulse] = [:]
 
     func highlight(_ key: String) -> Bool {
-        guard let panel = panels[key], let pulse = pulses[key] else { return false }
-        guard let host = panel.contentView as? NSHostingView<DesktopLabelView> else { return false }
-        pulse.start(frame: panel.frame, label: host.rootView)
+        guard let panel = panels[key], !panel.hiddenLabel, let pulse = pulses[key] else { return false }
+        pulse.start(panel)
         return true
     }
 
-    private var panels: [String: NSPanel] = [:]
-
-    // Called after every refresh and every setting/name change:
-    //   • closes labels for Spaces that no longer exist
-    //   • updates text, size, corner and layer of existing labels
-    //   • creates a label for any visible desktop that doesn't have one yet
     func sync(snapshot: SpaceSnapshot, settings: AppSettings, name: (SpaceInfo) -> String) {
-        guard settings.showDesktopLabels else {
-            removeAll()
-            return
-        }
-
         let desktops = snapshot.allSpaces.filter { $0.kind == .desktop }
-        let live = Dictionary(desktops.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
-
-        // Close labels for Spaces that no longer exist.
-        for key in Array(panels.keys) where live[key] == nil {
+        let live = Set(desktops.map(\.key))
+        for key in Array(panels.keys) where !live.contains(key) {
             pulses.removeValue(forKey: key)?.cancel()
             panels.removeValue(forKey: key)?.close()
         }
-
-        // Refresh existing labels (name, corner, layer, opacity).
-        for (key, panel) in panels {
-            if let space = live[key] {
-                if !snapshot.isVisible(space) { pulses[key]?.cancel() }
-                configure(panel, for: space, settings: settings, name: name(space))
+        for space in desktops {
+            let key = space.key
+            let visible = snapshot.isVisible(space)
+            if !visible { pulses[key]?.cancel() }
+            let panel = panels[key] ?? ResidentLabel()
+            let fresh = panels[key] == nil
+            panels[key] = panel
+            panel.idleLevel = settings.labelLayer == .desktop ? .normal : .floating
+            panel.hiddenLabel = !settings.showDesktopLabels
+            configure(panel, for: space, settings: settings, name: name(space))
+            guard !panel.focusing, pulses[key]?.running != true else { continue }
+            if fresh || !panel.belongs(to: space.managedID) {
+                panel.alphaValue = 0.001
+                panel.level = .normal
+                panel.orderFrontRegardless()
+                if !panel.belongs(to: space.managedID) {
+                    Self.move?(CGSMainConnectionID(), panel.ids, space.managedID)
+                }
+                guard panel.belongs(to: space.managedID) else {
+                    panel.orderOut(nil)
+                    panels.removeValue(forKey: key)?.close()
+                    continue
+                }
             }
-        }
-
-        // Create labels for whichever desktop is visible on each display right now.
-        for display in snapshot.displays {
-            guard let current = display.currentSpace,
-                  current.kind == .desktop,
-                  panels[current.key] == nil
-            else { continue }
-
-            let panel = NSPanel.overlay(level: .floating, behavior: [.stationary, .ignoresCycle, .fullScreenNone])
-            configure(panel, for: current, settings: settings, name: name(current))
-            panel.orderFrontRegardless()
-            panels[current.key] = panel
+            panel.settle()
         }
     }
 
-    func removeAll() {
-        pulses.values.forEach { $0.cancel() }
-        pulses.removeAll()
-        panels.values.forEach { $0.close() }
-        panels.removeAll()
+    func activate(_ target: SpaceInfo) async -> Bool {
+        guard let panel = panels[target.key], panel.belongs(to: target.managedID) else { return false }
+        pulses[target.key]?.cancel()
+        NSApp.deactivate()
+        try? await Task.sleep(for: .milliseconds(200))
+        guard panels[target.key] === panel, panel.belongs(to: target.managedID) else { return false }
+        if SpaceReader.snapshot().isVisible(target) { return true }
+        panel.focusing = true
+        panel.level = .normal
+        panel.alphaValue = 0.001
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+        defer {
+            panel.focusing = false
+            if panels[target.key] === panel && pulses[target.key]?.running != true { panel.settle() }
+        }
+        try? await Task.sleep(for: .milliseconds(750))
+        guard SpaceReader.snapshot().isVisible(target) else { return false }
+        if NSApp.isActive || panel.isKeyWindow {
+            if !handOff(target.managedID) { NSApp.deactivate() }
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        return SpaceReader.snapshot().isVisible(target)
     }
 
+    func windowID(_ key: String) -> Int? { panels[key]?.windowNumber }
+
+    func isHighlighted(_ key: String) -> Bool {
+        panels[key]?.level == .popUpMenu && pulses[key]?.active == true
+    }
+
+    func isSettled(_ target: SpaceInfo) -> Bool {
+        guard let panel = panels[target.key], !panel.isKeyWindow, !panel.focusing,
+              panel.belongs(to: target.managedID), panel.level == panel.idleLevel,
+              pulses[target.key]?.running == false else { return false }
+        return panel.hiddenLabel || panel.level == .floating || behindApps(panel, target.managedID)
+    }
+
+    // Window server lists visible windows front to back. Exclude other Spaces.
+    private func behindApps(_ panel: NSPanel, _ target: UInt64) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                as? [[String: Any]] else { return false }
+        var found = false
+        for window in windows {
+            guard let id = window[kCGWindowNumber as String] as? UInt32 else { continue }
+            if id == UInt32(panel.windowNumber) { found = true; continue }
+            guard found, window[kCGWindowLayer as String] as? Int == 0,
+                  let spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [NSNumber(value: id)] as CFArray)
+                    as? [NSNumber], spaces.contains(NSNumber(value: target)) else { continue }
+            return false
+        }
+        return found
+    }
+
+    private func handOff(_ target: UInt64) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], 0)
+                as? [[String: Any]] else { return false }
+        for window in windows {
+            let desktop = window[kCGWindowLayer as String] as? Int32 == CGWindowLevelForKey(.desktopIconWindow)
+            guard desktop || window[kCGWindowLayer as String] as? Int == 0,
+                  let pid = window[kCGWindowOwnerPID as String] as? Int32, pid != getpid(),
+                  let id = window[kCGWindowNumber as String] as? UInt32,
+                  let spaces = CGSCopySpacesForWindows(CGSMainConnectionID(), 7, [NSNumber(value: id)] as CFArray)
+                    as? [NSNumber], desktop || spaces == [NSNumber(value: target)] else { continue }
+            if SKFocusWindow(pid, id) == 0 { return true }
+        }
+        return false
+    }
     private func configure(_ panel: NSPanel, for space: SpaceInfo, settings: AppSettings, name: String) {
         guard let screen = SpaceReader.screen(forDisplayID: space.displayID) else { return }
         let pulse = pulses[space.key] ?? LabelPulse()
         pulses[space.key] = pulse
         if !settings.usesLabelCue { pulse.cancel() }
-        panel.level = switch settings.labelLayer {
-        case .desktop: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-        case .floating: .floating
-        }
-
         let host = NSHostingView(rootView: DesktopLabelView(
             pulse: pulse,
             corner: settings.labelCorner,
@@ -264,57 +348,65 @@ final class DesktopLabelManager {
     }
 }
 
-// A window level cannot animate. Leave the real label at its original depth
-// and crossfade a temporary, pixel-aligned copy. An occluding window stays
-// between the two, so a covered label fades back into the foreground app.
-@Observable final class LabelPulse {
+// Keep a single glass surface. Fade across a depth change when an app
+// covers the label, then return it to the back before restoring opacity.
+@Observable private final class LabelPulse {
     var active = false
     @ObservationIgnored private var task: Task<Void, Never>?
-    @ObservationIgnored private var overlay: NSPanel?
+    @ObservationIgnored private weak var window: ResidentLabel?
+    var running: Bool { task != nil }
 
     func cancel() {
         task?.cancel()
+        task = nil
         active = false
-        overlay?.orderOut(nil)
-        overlay?.contentView = nil
-        overlay = nil
+        window?.settle()
+        window = nil
     }
 
-    func start(frame: CGRect, label: DesktopLabelView) {
+    func start(_ panel: ResidentLabel) {
         cancel()
-        let panel = NSPanel.overlay(level: .popUpMenu, behavior: [.stationary, .ignoresCycle, .fullScreenNone])
-        overlay = panel
-        var copy = label
-        copy.foregroundCopy = true
-        let host = NSHostingView(rootView: copy)
-        host.sizingOptions = []
-        panel.contentView = host
-        panel.setFrame(frame, display: true)
-        panel.alphaValue = 0
+        window = panel
+        if !panel.occlusionState.contains(.visible) { panel.alphaValue = 0.001 }
+        panel.level = .popUpMenu
         panel.orderFrontRegardless()
-        host.layoutSubtreeIfNeeded()
         task = Task { [weak self, weak panel] in
             guard let panel else { return }
             do {
-                // Commit the unscaled first frame before changing SwiftUI state.
                 try await Task.sleep(for: .milliseconds(32))
                 self?.active = true
-                await panel.fade(to: 1, duration: 0.22)
+                await panel.fade(to: 1, duration: 0.23)
                 try Task.checkCancellation()
-                try await Task.sleep(for: .seconds(A11y.reduceMotion || A11y.voiceOverRunning ? 2 : 1.2))
+                try await Task.sleep(for: .seconds(A11y.reduceMotion || A11y.voiceOverRunning ? 2 : 1.1))
                 self?.active = false
-                await panel.fade(to: 0, duration: 0.32)
+                if panel.idleLevel == .normal && Self.covered(panel) {
+                    await panel.fade(to: 0.001, duration: 0.32)
+                } else {
+                    try await Task.sleep(for: .milliseconds(330))
+                }
                 try Task.checkCancellation()
                 self?.cancel()
             } catch { return }
         }
     }
+
+    private static func covered(_ panel: NSPanel) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                as? [[String: Any]], let top = NSScreen.screens.first?.frame.maxY else { return false }
+        let center = CGPoint(x: panel.frame.midX, y: top - panel.frame.midY)
+        return windows.contains { window in
+            guard window[kCGWindowLayer as String] as? Int == 0,
+                  window[kCGWindowOwnerPID as String] as? Int32 != getpid(),
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { return false }
+            return rect.contains(center)
+        }
+    }
 }
 
-struct DesktopLabelView: View {
+private struct DesktopLabelView: View {
     let pulse: LabelPulse
-    var foregroundCopy = false
-    private var highlighted: Bool { foregroundCopy && pulse.active }
+    private var highlighted: Bool { pulse.active }
     let corner: LabelCorner
     let maxWidth: CGFloat
     let name: String
@@ -334,9 +426,9 @@ struct DesktopLabelView: View {
             .overlayBackground(solid: solid, shape: .capsule)
             .overlay(Capsule().strokeBorder(Color.accentColor, lineWidth: highlighted ? 2 : 0))
             .shadow(color: Color.accentColor.opacity(highlighted ? 0.42 : 0), radius: 8)
-            .opacity(foregroundCopy ? 1 : (pulse.active ? 0 : opacity))
-            .scaleEffect(highlighted && !reduceMotion ? 1.18 : 1, anchor: anchor)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: pulse.active)
+            .opacity(highlighted ? 1 : opacity)
+            .scaleEffect(highlighted && !reduceMotion ? 1.22 : 1, anchor: anchor)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.32), value: pulse.active)
             .fixedSize()
             // Reserve growth space inward, keeping the chosen corner stationary.
             .padding(corner.isLeft ? .trailing : .leading, min(maxWidth + 32, (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: points, weight: .semibold)]).width + 40) * 0.24)
