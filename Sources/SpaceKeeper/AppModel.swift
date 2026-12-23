@@ -167,6 +167,10 @@ final class AppModel {
 
     private func showBanner(for space: SpaceInfo) {
         guard settings.showHUD, let screen = SpaceReader.screen(forDisplayID: space.displayID) else { return }
+        if settings.usesLabelCue, labels.highlight(space.key) {
+            banners[space.displayID]?.dismiss()
+            return
+        }
         let banner = banners[space.displayID] ?? HUDController()
         banners[space.displayID] = banner
         banner.show(on: screen, title: displayName(for: space), subtitle: hudSubtitle(for: space),
@@ -213,7 +217,7 @@ final class AppModel {
         if !customName(for: space.key).trimmingCharacters(in: .whitespaces).isEmpty {
             parts.append(space.defaultName)
         }
-        if snapshot.displays.count > 1 { parts.append(space.displayName) }
+
         if isPinned(space) { parts.append(localized("Pinned", "已固定")) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -925,6 +929,11 @@ final class AppModel {
     // saves the settings and refreshes anything that depends on them.
     // MARK: Settings (bindable)
 
+    var highlightLabel: Bool {
+        get { settings.highlightLabel }
+        set { updateSettings { $0.highlightLabel = newValue } }
+    }
+
     var showHUD: Bool {
         get { settings.showHUD }
         set { updateSettings { $0.showHUD = newValue } }
@@ -1021,6 +1030,9 @@ final class AppModel {
 
     private func updateSettings(_ body: (inout AppSettings) -> Void) {
         body(&settings)
+        if settings.usesLabelCue || !settings.showHUD {
+            for banner in banners.values { banner.dismiss() }
+        }
         Persistence.save(settings)
         syncLabels()
     }

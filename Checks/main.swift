@@ -45,3 +45,12 @@ preferences.bannerPosition = .topRight
 let saved = try decoder.decode(AppSettings.self, from: JSONEncoder().encode(preferences))
 assert(saved == preferences && saved.overlayTextSize == .large)
 print("Banner layout and migration checks passed")
+
+assert(!preferences.highlightLabel)
+preferences.highlightLabel = true
+assert(!preferences.usesLabelCue)
+preferences.showDesktopLabels = true
+assert(preferences.usesLabelCue)
+preferences.showHUD = false
+assert(!preferences.usesLabelCue)
+print("Cue selection checks passed")

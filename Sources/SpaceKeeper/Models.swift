@@ -424,6 +424,8 @@ nonisolated enum BannerPosition: String, Codable, CaseIterable {
 // the user's existing choices.
 nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var showHUD = true
+    var highlightLabel = false
+    var usesLabelCue: Bool { showHUD && highlightLabel && showDesktopLabels }
     var bannerPosition: BannerPosition = .bottom
     var bannerPoints: Double = 34
     var showNameInMenuBar = true
@@ -437,7 +439,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     var panelTextSize: PanelTextSize = .standard
 
     enum CodingKeys: String, CodingKey {
-        case bannerPosition, bannerPoints
+        case bannerPosition, bannerPoints, highlightLabel
         case showHUD, showNameInMenuBar, showDesktopLabels, labelCorner, labelLayer, labelOpacity, notifyPinMoves, openWithModifierTap, overlayTextSize, panelTextSize
     }
 
@@ -447,6 +449,7 @@ nonisolated struct AppSettings: Codable, Hashable, Sendable {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
+        highlightLabel = try c.decodeIfPresent(Bool.self, forKey: .highlightLabel) ?? false
         showHUD = try c.decodeIfPresent(Bool.self, forKey: .showHUD) ?? d.showHUD
         showNameInMenuBar = try c.decodeIfPresent(Bool.self, forKey: .showNameInMenuBar) ?? d.showNameInMenuBar
         showDesktopLabels = try c.decodeIfPresent(Bool.self, forKey: .showDesktopLabels) ?? d.showDesktopLabels

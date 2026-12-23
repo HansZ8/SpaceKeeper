@@ -1082,7 +1082,16 @@ private struct SettingsSection: View {
                             }
                         }
 
-                        if model.showHUD {
+                        if model.showHUD && model.showDesktopLabels {
+                            SettingRow(localized("Switch cue", "切换提示模式")) {
+                                Picker(localized("Switch cue", "切换提示模式"), selection: $model.highlightLabel) {
+                                    Text(localized("Banner", "独立提示")).tag(false)
+                                    Text(localized("Highlight label", "高亮桌面标签")).tag(true)
+                                }
+                                .fixedSize()
+                            }
+                        }
+                        if model.showHUD && !model.settings.usesLabelCue {
                             SettingRow(localized("Banner position", "切换提示位置")) {
                                 Picker(localized("Banner position", "切换提示位置"), selection: $model.bannerPosition) {
                                     ForEach(BannerPosition.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -1096,6 +1105,8 @@ private struct SettingsSection: View {
                                 .frame(width: 120 * scale)
                                 Text("\(Int(model.bannerPoints)) pt").monospacedDigit()
                             }
+                        }
+                        if model.showHUD {
                             Button(localized("Preview on all displays", "在所有显示器上预览")) {
                                 model.previewBanners()
                             }

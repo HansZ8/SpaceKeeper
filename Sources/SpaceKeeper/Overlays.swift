@@ -164,6 +164,14 @@ extension View {
 /// label lives on that desktop, it also appears in that desktop's thumbnail in
 /// Mission Control.
 final class DesktopLabelManager {
+    private var pulses: [String: LabelPulse] = [:]
+
+    func highlight(_ key: String) -> Bool {
+        guard let panel = panels[key], let pulse = pulses[key] else { return false }
+        pulse.start(panel)
+        return true
+    }
+
     private var panels: [String: NSPanel] = [:]
 
     // Called after every refresh and every setting/name change:
@@ -181,6 +189,7 @@ final class DesktopLabelManager {
 
         // Close labels for Spaces that no longer exist.
         for key in Array(panels.keys) where live[key] == nil {
+            pulses.removeValue(forKey: key)?.cancel()
             panels.removeValue(forKey: key)?.close()
         }
 
@@ -206,17 +215,27 @@ final class DesktopLabelManager {
     }
 
     func removeAll() {
+        pulses.values.forEach { $0.cancel() }
+        pulses.removeAll()
         panels.values.forEach { $0.close() }
         panels.removeAll()
     }
 
     private func configure(_ panel: NSPanel, for space: SpaceInfo, settings: AppSettings, name: String) {
-        panel.level = switch settings.labelLayer {
+        guard let screen = SpaceReader.screen(forDisplayID: space.displayID) else { return }
+        let pulse = pulses[space.key] ?? LabelPulse()
+        pulses[space.key] = pulse
+        if !settings.usesLabelCue { pulse.cancel() }
+        pulse.normalLevel = switch settings.labelLayer {
         case .desktop: NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
         case .floating: .floating
         }
 
+        panel.level = pulse.raised ? .popUpMenu : pulse.normalLevel
         let host = NSHostingView(rootView: DesktopLabelView(
+            pulse: pulse,
+            corner: settings.labelCorner,
+            maxWidth: max(1, (screen.visibleFrame.width - 28) / 1.24 - 32),
             name: name,
             // With Increase Contrast, never let the label fade into the wallpaper.
             opacity: A11y.increaseContrast ? max(settings.labelOpacity, 0.95) : settings.labelOpacity,
@@ -226,7 +245,6 @@ final class DesktopLabelManager {
         let size = host.fittingSize
         panel.contentView = host
 
-        guard let screen = SpaceReader.screen(forDisplayID: space.displayID) else { return }
         let frame = screen.visibleFrame
         let x = settings.labelCorner.isLeft ? frame.minX : frame.maxX - size.width
         let y = settings.labelCorner.isBottom ? frame.minY : frame.maxY - size.height
@@ -234,23 +252,68 @@ final class DesktopLabelManager {
     }
 }
 
-// What a desktop label looks like (a rounded "capsule" with the name).
+// One cancellable animation per Space. The existing non-activating panel
+// stays on its desktop and returns to the latest configured window level.
+@Observable final class LabelPulse {
+    var active = false
+    var raised = false
+    var normalLevel: NSWindow.Level = .floating
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    func cancel() {
+        task?.cancel()
+        active = false
+        raised = false
+    }
+
+    func start(_ panel: NSPanel) {
+        task?.cancel()
+        raised = true
+        panel.level = .popUpMenu
+        panel.orderFrontRegardless()
+        active = true
+        task = Task { [weak self, weak panel] in
+            do {
+                try await Task.sleep(for: .seconds(A11y.reduceMotion || A11y.voiceOverRunning ? 2 : 1.2))
+                self?.active = false
+                try await Task.sleep(for: .milliseconds(300))
+                guard let self else { return }
+                panel?.level = self.normalLevel
+                self.raised = false
+            } catch { return }
+        }
+    }
+}
+
 struct DesktopLabelView: View {
+    let pulse: LabelPulse
+    let corner: LabelCorner
+    let maxWidth: CGFloat
     let name: String
     let opacity: Double
     var points: CGFloat = 20
     var solid = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let anchor = UnitPoint(x: corner.isLeft ? 0 : 1, y: corner.isBottom ? 1 : 0)
         Text(name)
             .font(.system(size: points, weight: .semibold, design: .rounded))
             .lineLimit(1)
+            .frame(maxWidth: maxWidth)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .overlayBackground(solid: solid, shape: .capsule)
-            .opacity(opacity)
-            .padding(14)
+            .overlay(Capsule().strokeBorder(Color.accentColor, lineWidth: pulse.active ? 2 : 0))
+            .shadow(color: Color.accentColor.opacity(pulse.active ? 0.42 : 0), radius: 8)
+            .opacity(pulse.active ? 1 : opacity)
+            .scaleEffect(pulse.active && !reduceMotion ? 1.18 : 1, anchor: anchor)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.28), value: pulse.active)
             .fixedSize()
-            .accessibilityHidden(true) // decorative; the panel and menu bar carry the name
+            // Reserve growth space inward, keeping the chosen corner stationary.
+            .padding(corner.isLeft ? .trailing : .leading, min(maxWidth + 32, (name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: points, weight: .semibold)]).width + 40) * 0.24)
+            .padding(corner.isBottom ? .top : .bottom, points * 0.55)
+            .padding(14)
+            .accessibilityHidden(true)
     }
 }
