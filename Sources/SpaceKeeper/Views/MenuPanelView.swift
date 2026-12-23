@@ -379,7 +379,7 @@ private struct DesktopGridView: View {
         }
         // 1–9 and 0 jump straight to Desktop 1–10 (when no name is being edited).
         .onKeyPress(characters: .decimalDigits, phases: .down) { press in
-            guard model.renamingKey == nil, press.modifiers.isEmpty,
+            guard compact, press.modifiers.isEmpty,
                   let digit = Int(press.characters) else { return .ignored }
             let number = digit == 0 ? 10 : digit
             guard let space = displays.flatMap(\.spaces).first(where: { $0.desktopNumber == number }) else { return .ignored }
@@ -400,7 +400,7 @@ private struct DesktopGridView: View {
     private var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12 * scale) {
             SectionHeading(title: localized("Desktops", "桌面"))
-            Text(localized("Click to jump · double-click to rename · drag to reorder", "单击切换 · 双击重命名 · 拖动排序"))
+            Text(localized("Double-click to rename · drag to reorder", "双击重命名 · 拖动排序"))
                 .skFont(.caption)
                 .foregroundStyle(Color.skSecondary)
                 .lineLimit(2)
@@ -473,7 +473,7 @@ private struct DesktopTile: View {
     private var isDesktop: Bool { space.kind == .desktop }
     private var isPinned: Bool { model.isPinned(space) }
     private var isOutOfOrder: Bool { model.alert(for: space) != nil }
-    private var isRenaming: Bool { model.editingInSwitcher == compact && model.renamingKey == space.key }
+    private var isRenaming: Bool { !compact && model.renamingKey == space.key }
     private var isConfirmingRemove: Bool { !compact && model.pendingRemovalKey == space.key }
     private var isFocused: Bool { focusedKey.wrappedValue == space.key }
     private var corner: CGFloat { (compact ? 16 : 12) * scale }
@@ -511,32 +511,33 @@ private struct DesktopTile: View {
             .focused(focusedKey, equals: space.key)
             .focusEffectDisabled() // we draw a thicker, clearer focus ring ourselves
             .onKeyPress(phases: .down) { handleKey($0) }
-            .contextMenu {
-                if compact {
-                    if isDesktop {
-                        Button(localized("Rename…", "重命名…")) { model.startRenaming(space, compact: compact) }
-                    }
-                } else { menuItems }
-            }
+            .contextMenu { if !compact { menuItems } }
             .draggableIf(isDesktop && !isRenaming, key: space.key, preview: name)
             .dropDestination(for: String.self) { keys, _ in
                 guard let key = keys.first, isDesktop else { return false }
                 withAnimation(reduceMotion ? nil : .snappy) { model.move(key: key, to: space) }
                 return true
             } isTargeted: { isDropTarget = $0 && isDesktop }
-            .help(compact && isDesktop ? localized("Click to switch · Right-click to rename", "单击切换 · 右键重命名") : isDesktop
-                  ? localized("\(name) — click to jump, double-click to rename, drag to reorder, right-click to choose a colour", "\(name) — 单击切换，双击重命名，拖动排序，右键选择颜色")
-                  : localized("\(name) — a full-screen app. Click to go to it.", "\(name) — 单击切换到此全屏应用。"))
+            .help(actionHint)
             // VoiceOver: one button per tile, with the other actions in its Actions menu.
             .accessibilityElement(children: (isRenaming || isConfirmingRemove) ? .contain : .ignore)
             .accessibilityLabel(summary)
             .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-            .accessibilityHint(compact && isDesktop ? localized("Click to switch · Right-click to rename", "单击切换 · 右键重命名") : isDesktop ? localized("Jumps to this desktop. More actions are in the Actions menu.", "切换到此桌面。在操作菜单中查看更多操作。") : localized("Goes to this full-screen app.", "切换到此全屏应用。"))
-            .accessibilityAction { model.jump(to: space) }
-            .accessibilityActions {
-                if !compact { accessibilityActionItems }
-                else if isDesktop { Button(localized("Rename", "重命名")) { model.startRenaming(space, compact: compact) } }
-            }
+            .accessibilityHint(actionHint)
+            .accessibilityAction { performPrimaryAction() }
+            .accessibilityActions { if !compact { accessibilityActionItems } }
+    }
+
+    private var actionHint: String {
+        if compact { return localized("Switch to \(name)", "切换到\(name)") }
+        return isDesktop ? localized("Double-click to rename, drag to reorder, right-click for options",
+                                     "双击重命名，拖动排序，右键查看更多选项")
+                         : localized("Full-screen app", "全屏应用")
+    }
+
+    private func performPrimaryAction() {
+        if compact { model.jump(to: space) }
+        else if isDesktop { model.startRenaming(space) }
     }
 
     // MARK: Content
@@ -698,11 +699,7 @@ private struct DesktopTile: View {
     private func handleClick() {
         guard !isRenaming, !isConfirmingRemove else { return }
         focusedKey.wrappedValue = space.key
-        if !compact && (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
-            model.startRenaming(space, compact: compact) // second click of a double-click
-        } else {
-            model.jump(to: space, waitForDoubleClick: !compact && isDesktop)
-        }
+        if compact || (NSApp.currentEvent?.clickCount ?? 1) >= 2 { performPrimaryAction() }
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
@@ -710,7 +707,7 @@ private struct DesktopTile: View {
         let reorder = press.modifiers.contains(.command) && press.modifiers.contains(.option)
         switch press.key {
         case .return, .space:
-            model.jump(to: space)
+            performPrimaryAction()
         case .leftArrow:
             reorder ? move(by: -1) : moveFocus(-1)
         case .rightArrow:
@@ -722,8 +719,8 @@ private struct DesktopTile: View {
         case .delete where press.modifiers.contains(.command):
             if !compact && model.canRemove(space) { model.requestRemoval(of: space) }
         default:
-            if press.modifiers.contains(.command), press.characters.lowercased() == "r" {
-                model.startRenaming(space, compact: compact)
+            if !compact, press.modifiers.contains(.command), press.characters.lowercased() == "r" {
+                model.startRenaming(space)
             } else {
                 return .ignored
             }
@@ -747,9 +744,7 @@ private struct DesktopTile: View {
 
     @ViewBuilder
     private var menuItems: some View {
-        Button(localized("Jump to \(name)", "切换到\(name)")) { model.jump(to: space) }
-            .disabled(isCurrent || !model.canSwitch(to: space))
-        Button(localized("Rename…", "重命名…")) { model.startRenaming(space, compact: compact) }
+        Button(localized("Rename…", "重命名…")) { model.startRenaming(space) }
             .disabled(!isDesktop)
         Button(isPinned ? localized("Unpin", "取消固定") : localized("Pin", "固定")) { model.togglePin(space) }
             .disabled(!isDesktop)
@@ -778,7 +773,7 @@ private struct DesktopTile: View {
     @ViewBuilder
     private var accessibilityActionItems: some View {
         if isDesktop {
-            Button(localized("Rename", "重命名")) { model.startRenaming(space, compact: compact) }
+            Button(localized("Rename", "重命名")) { model.startRenaming(space) }
             Button(isPinned ? localized("Unpin", "取消固定") : localized("Pin", "固定")) { model.togglePin(space) }
             // Steps through the colours, announcing each one ("Navy", "no colour"…).
             Button(localized("Change colour", "更改颜色")) { model.cycleColor(for: space) }

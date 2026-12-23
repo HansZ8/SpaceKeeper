@@ -78,7 +78,6 @@ final class AppModel {
     @ObservationIgnored private var preferencesWindow: NSWindow?
 
     func openPreferences(_ page: SettingsPage = .appearance) {
-        pendingJump?.cancel()
         closeQuickPanel()
         settingsPage = page
         panelDidAppear()
@@ -474,19 +473,13 @@ final class AppModel {
 
     /// The desktop whose name is being edited in its tile (nil = none).
     var renamingKey: String?
-    private(set) var editingInSwitcher = false
 
-    @ObservationIgnored private var pendingJump: Task<Void, Never>?
 
     func toggleQuickPanel(click: TimeInterval? = nil) { quickPanel?.toggle(click: click) }
     func closeQuickPanel() { quickPanel?.close() }
     func quickPanelDidOpen() { panelOpenCount += 1 }
 
-    /// Jumps to a desktop and closes the panel. When `waitForDoubleClick` is
-    /// true (a management grid click), it waits one double-click interval first, so a
-    /// second click can turn the action into "rename" instead.
-    func jump(to space: SpaceInfo, waitForDoubleClick: Bool = false) {
-        pendingJump?.cancel()
+    func jump(to space: SpaceInfo) {
         // Record why a click did nothing, for Diagnostics.
         guard canSwitch(to: space) else {
             lastSwitchReport = "\(space.defaultName) clicked: ignored (no desktop number and not full screen)"
@@ -497,21 +490,12 @@ final class AppModel {
             return
         }
         lastSwitchReport = "\(space.defaultName) (\(space.kind == .fullScreen ? "full screen" : "desktop")) clicked"
-        pendingJump = Task { [weak self] in
-            if waitForDoubleClick {
-                try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
-            }
-            guard !Task.isCancelled, let self else { return }
-            self.closeQuickPanel()
-            self.switchTo(space)
-        }
+        closeQuickPanel()
+        switchTo(space)
     }
 
-    func startRenaming(_ space: SpaceInfo, compact: Bool) {
+    func startRenaming(_ space: SpaceInfo) {
         guard space.kind == .desktop else { return }
-        pendingJump?.cancel()
-        pendingJump = nil
-        editingInSwitcher = compact
         renamingKey = space.key
     }
 
@@ -820,7 +804,7 @@ final class AppModel {
             guard let target = current.space(withKey: space.key),
                   target.displayID == space.displayID, target.desktopNumber != nil,
                   !current.isVisible(target) else { return }
-            let switched = await labels.activate(target)
+            let switched = await labels.activate(target, animate: settings.usesLabelCue)
             refresh()
             if switched || snapshot.isVisible(target) {
                 lastSwitchReport = "Resident label → \(target.managedID)"
@@ -877,8 +861,7 @@ final class AppModel {
                     let id = labels.windowID(destination.key)
                     let began = ProcessInfo.processInfo.systemUptime
                     jump(to: destination)
-                    await pendingJump?.value
-                    while switching && !labels.isHighlighted(destination.key) {
+                    while switching && !labels.isAnimating(destination.key) {
                         try? await Task.sleep(for: .milliseconds(8))
                     }
                     let onset = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)

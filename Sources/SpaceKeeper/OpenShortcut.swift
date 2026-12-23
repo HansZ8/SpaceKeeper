@@ -117,7 +117,6 @@ final class QuickPanelController {
 
     func close() {
         panel?.orderOut(nil)
-        if model.editingInSwitcher { model.renamingKey = nil }
         if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
         outsideClickMonitor = nil

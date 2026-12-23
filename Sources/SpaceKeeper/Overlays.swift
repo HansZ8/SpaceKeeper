@@ -168,15 +168,13 @@ private final class ResidentLabel: NSPanel {
     override var canBecomeMain: Bool { focusing }
 
     init() {
-        super.init(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        super.init(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
         ignoresMouseEvents = true
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
         animationBehavior = .none
         collectionBehavior = []
         setAccessibilityElement(false)
@@ -209,7 +207,11 @@ final class DesktopLabelManager {
 
     func highlight(_ key: String) -> Bool {
         guard let panel = panels[key], !panel.hiddenLabel, let pulse = pulses[key] else { return false }
-        pulse.start(panel)
+        if pulse.running {
+            panel.level = .popUpMenu
+        } else {
+            pulse.start(panel)
+        }
         return true
     }
 
@@ -248,7 +250,7 @@ final class DesktopLabelManager {
         }
     }
 
-    func activate(_ target: SpaceInfo) async -> Bool {
+    func activate(_ target: SpaceInfo, animate: Bool) async -> Bool {
         guard let panel = panels[target.key], panel.belongs(to: target.managedID) else { return false }
         pulses[target.key]?.cancel()
         if NSApp.isActive {
@@ -265,12 +267,18 @@ final class DesktopLabelManager {
         panel.alphaValue = 0.001
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        // The system notification follows the slide. Animate the destination
+        // during the slide and let the notification reuse this pulse.
+        if animate { pulses[target.key]?.start(panel, promote: false) }
         defer {
             panel.focusing = false
             if panels[target.key] === panel && pulses[target.key]?.running != true { panel.settle() }
         }
         try? await Task.sleep(for: .milliseconds(750))
-        guard SpaceReader.snapshot().isVisible(target) else { return false }
+        guard SpaceReader.snapshot().isVisible(target) else {
+            pulses[target.key]?.cancel()
+            return false
+        }
         if NSApp.isActive || panel.isKeyWindow {
             if !handOff(target.managedID) { NSApp.deactivate() }
         }
@@ -279,6 +287,8 @@ final class DesktopLabelManager {
     }
 
     func windowID(_ key: String) -> Int? { panels[key]?.windowNumber }
+
+    func isAnimating(_ key: String) -> Bool { pulses[key]?.active == true }
 
     func isHighlighted(_ key: String) -> Bool {
         panels[key]?.level == .popUpMenu && pulses[key]?.active == true
@@ -339,8 +349,7 @@ final class DesktopLabelManager {
             solid: A11y.reduceTransparency || A11y.increaseContrast
         ))
         let size = host.fittingSize
-        // The titled panel uses fullSizeContentView. Automatic hosting constraints
-        // otherwise add title-bar height after placement, growing downwards.
+        // Explicit frame sizing keeps SwiftUI layout changes anchored to the corner.
         host.sizingOptions = []
         if let previous = panel.contentView as? NSHostingView<DesktopLabelView> {
             if previous.rootView.name != name || previous.rootView.corner != settings.labelCorner {
@@ -352,14 +361,10 @@ final class DesktopLabelManager {
         }
 
         let frame = screen.visibleFrame
-        let x = settings.labelCorner.isLeft ? frame.minX : frame.maxX - size.width
-        let y = settings.labelCorner.isBottom ? frame.minY : frame.maxY - size.height
-        panel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
-        let actual = panel.frame
-        if !frame.contains(actual) {
-            panel.setFrameOrigin(CGPoint(x: max(frame.minX, min(actual.minX, frame.maxX - actual.width)),
-                                         y: max(frame.minY, min(actual.minY, frame.maxY - actual.height))))
-        }
+        let corner = settings.labelCorner
+        let x = corner.isLeft ? frame.minX : frame.maxX - size.width
+        let y = corner.isBottom ? frame.minY : frame.maxY - size.height
+        panel.setFrame(CGRect(origin: CGPoint(x: x, y: y), size: size), display: true)
     }
 }
 
@@ -379,12 +384,14 @@ final class DesktopLabelManager {
         window = nil
     }
 
-    func start(_ panel: ResidentLabel) {
+    func start(_ panel: ResidentLabel, promote: Bool = true) {
         cancel()
         window = panel
         if !panel.occlusionState.contains(.visible) { panel.alphaValue = 0.001 }
-        panel.level = .popUpMenu
-        panel.orderFrontRegardless()
+        if promote {
+            panel.level = .popUpMenu
+            panel.orderFrontRegardless()
+        }
         task = Task { [weak self, weak panel] in
             guard let panel else { return }
             do {
