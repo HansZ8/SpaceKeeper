@@ -127,6 +127,7 @@ final class MissionLabels {
 // Mission Control owns the strip above visibleFrame. A standard NSPanel can
 // be constrained away from it. Position the actual capsule, not a larger host.
 private final class CaptionPanel: NSPanel {
+    private let glass = NSGlassEffectView()
     private let label = NSTextField(labelWithString: "")
 
     init() {
@@ -140,9 +141,8 @@ private final class CaptionPanel: NSPanel {
         isOpaque = false
         hasShadow = false
         backgroundColor = .clear
-        let glass = NSGlassEffectView()
         glass.wantsLayer = true
-        glass.cornerRadius = 11
+        glass.layer?.cornerCurve = .continuous
         let capsule = NSView()
         glass.contentView = capsule
         label.font = .systemFont(ofSize: 12, weight: .semibold)
@@ -159,12 +159,15 @@ private final class CaptionPanel: NSPanel {
 
     func place(_ title: String, in slot: CGRect, scale: CGFloat, cover: Bool) {
         if label.stringValue != title { label.stringValue = title }
-        let natural = label.intrinsicContentSize
-        // Keep system glyphs from bleeding through clear glass, even for a single emoji.
-        if let layer = contentView?.layer {
-            layer.cornerRadius = slot.height / 2
-            layer.backgroundColor = cover ? NSColor.windowBackgroundColor.withAlphaComponent(1).cgColor : nil
+        // Use the native glass blur without a second opaque backing layer.
+        let radius: CGFloat = cover ? 6 : 8
+        if glass.cornerRadius != radius {
+            glass.cornerRadius = radius
+            glass.layer?.cornerRadius = radius
         }
+        let font = NSFont.systemFont(ofSize: cover ? 11 : 12, weight: .semibold)
+        if label.font != font { label.font = font }
+        let natural = label.intrinsicContentSize
         let width = min(slot.width, max(cover ? 56 : 0, ceil(natural.width) + 18))
         func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
         let target = CGRect(x: snap(slot.midX - width / 2), y: snap(slot.minY), width: width, height: slot.height)

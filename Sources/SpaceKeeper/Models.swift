@@ -665,10 +665,14 @@ extension ThumbnailSlot {
             let imageCenter = center + (aligned ? 5 : 0)
             y = centered ? imageCenter : center - h / 2 + 12
         }
+        // Lift the thinner cover one point to clear the active Space underline.
+        let coversTitle = compact || !centered
+        let height: CGFloat = coversTitle ? 18 : 22
+        let bottom = y + (coversTitle ? 1 : 0) - height / 2
         let width = min(240, pitch - 5)
         let frames = boxes.map { box in
             let half = min(width / 2, box.midX - screen.minX, screen.maxX - box.midX)
-            return CGRect(x: box.midX - half, y: y - 11, width: half * 2, height: 22)
+            return CGRect(x: box.midX - half, y: bottom, width: half * 2, height: height)
         }
         guard frames.allSatisfy({ $0.size.width >= 25 }) else { return nil }
         return frames.allSatisfy { screen.contains($0) } ? frames : nil
