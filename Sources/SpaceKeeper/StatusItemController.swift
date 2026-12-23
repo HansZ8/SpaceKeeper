@@ -31,7 +31,7 @@ final class StatusItemController: NSObject {
             model.statusButton = button
             button.target = self
             button.action = #selector(clicked(_:))
-            button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+            button.sendAction(on: [.leftMouseDown, .rightMouseUp])
             button.imagePosition = .imageLeading
         }
         update()
@@ -85,7 +85,7 @@ final class StatusItemController: NSObject {
             item.menu = nil                // so the next left-click opens the panel again
         } else {
             model.statusButton = sender
-            model.toggleQuickPanel()
+            model.toggleQuickPanel(click: NSApp.currentEvent?.timestamp)
         }
     }
 

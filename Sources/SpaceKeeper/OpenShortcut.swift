@@ -50,7 +50,13 @@ final class QuickPanelController {
 
     var isShown: Bool { panel?.isVisible == true }
 
-    func toggle() {
+    private var outsideEvent: TimeInterval?
+
+    func toggle(click: TimeInterval? = nil) {
+        // The menu bar server can deliver one press to both the global
+        // monitor and the status button. A single press only toggles once.
+        if let click, click == outsideEvent { return }
+
         isShown ? close() : show()
     }
 
@@ -69,7 +75,7 @@ final class QuickPanelController {
             }
             // A mirrored status item's window may be on the other monitor.
             // The click location is authoritative for that menu bar.
-            let clicked = NSApp.currentEvent?.type == .leftMouseUp
+            let clicked = NSApp.currentEvent?.type == .leftMouseDown
             let x: CGFloat
             if let bounds, bounds.intersects(screen?.frame ?? .zero),
                !clicked || abs(bounds.midX - pointer.x) <= bounds.width / 2 + 2 {
@@ -88,12 +94,17 @@ final class QuickPanelController {
         model.panelDidAppear()
         model.quickPanelDidOpen()
 
+        panel.contentView?.layoutSubtreeIfNeeded()
         panel.makeKeyAndOrderFront(nil)
         lastResult = "shown"
         A11y.announce("SpaceKeeper open. Press Escape to close.")
 
-        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            let timestamp = event.timestamp
+            MainActor.assumeIsolated {
+                self?.outsideEvent = timestamp
+                self?.close()
+            }
         }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.keyCode == 53, let self, self.panel?.isKeyWindow == true else { return event }
@@ -136,6 +147,7 @@ final class QuickPanelController {
             backing: .buffered,
             defer: false
         )
+        panel.animationBehavior = .none
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false // the content draws its own shadow; the window is mostly transparent
@@ -165,12 +177,27 @@ final class QuickPanelController {
 // Align from the actual rendered width without resizing the NSPanel on layout.
 private struct ButtonAlignment: ViewModifier {
     let model: AppModel
+    @State private var revealed: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func body(content: Content) -> some View {
         let x = model.buttonX
         let available = model.panelWidthLimit + 32
-        content.alignmentGuide(.leading) { size in
-            size.width / 2 - SwitcherAnchor.center(buttonX: x, width: size.width, available: available)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        let opening = model.panelOpenCount
+        let visible = revealed == opening
+        content
+            .opacity(visible ? 1 : 0)
+            .scaleEffect(x: 1, y: visible || reduceMotion ? 1 : 0.82, anchor: .top)
+            .offset(y: visible || reduceMotion ? 0 : -18)
+            .task(id: opening) {
+                guard opening > 0 else { return }
+                // Let the fitted scroll view measure before the entrance.
+                try? await Task.sleep(for: .milliseconds(24))
+                guard !Task.isCancelled, opening == model.panelOpenCount else { return }
+                withAnimation(.easeOut(duration: reduceMotion ? 0.1 : 0.2)) { revealed = opening }
+            }
+            .alignmentGuide(.leading) { size in
+                size.width / 2 - SwitcherAnchor.center(buttonX: x, width: size.width, available: available)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

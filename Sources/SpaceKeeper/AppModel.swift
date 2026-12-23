@@ -477,7 +477,7 @@ final class AppModel {
 
     @ObservationIgnored private var pendingJump: Task<Void, Never>?
 
-    func toggleQuickPanel() { quickPanel?.toggle() }
+    func toggleQuickPanel(click: TimeInterval? = nil) { quickPanel?.toggle(click: click) }
     func closeQuickPanel() { quickPanel?.close() }
     func quickPanelDidOpen() { panelOpenCount += 1 }
 
